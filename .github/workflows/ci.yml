@@ -31,8 +31,14 @@ jobs:
         run: |
           zero=0000000000000000000000000000000000000000
           if [ "$BEFORE" = "$zero" ]; then
-            echo "FAIL: branch creation or force push on $GITHUB_REF (before is all zeros)"
-            exit 1
+            case "$GITHUB_REF" in
+              refs/heads/main|refs/heads/source-of-truth)
+                echo "FAIL: $GITHUB_REF was created or force-pushed (before is all zeros)"
+                exit 1 ;;
+              *)
+                echo "OK: new branch $GITHUB_REF, nothing to compare"
+                exit 0 ;;
+            esac
           fi
           if git merge-base --is-ancestor "$BEFORE" "$GITHUB_SHA"; then
             echo "OK: $BEFORE is an ancestor of $GITHUB_SHA"
