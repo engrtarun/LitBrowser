@@ -6,7 +6,7 @@ import re
 import sys
 
 TITLE_RE = re.compile(
-    r"^(feat|fix|docs|refactor|test|build|ci|chore|revert)(\([a-z0-9._-]+\))?!?: .+"
+    r"^(feat|fix|perf|docs|refactor|test|build|ci|chore|revert)(\([a-z0-9._-]+\))?!?: .+"
 )
 ISSUE_RE = re.compile(r"(closes|fixes|resolves)\s+#\d+|#\d+", re.I)
 MAX_LEN = 72
