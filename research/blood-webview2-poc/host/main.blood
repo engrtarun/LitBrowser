@@ -8,10 +8,10 @@ extern service K32 {
     fn PeekMessageW(msg: u64, hwnd: u64, mn: u32, mx: u32, rm: u32) -> i32 = "PeekMessageW"
     fn TranslateMessage(msg: u64) -> i32 = "TranslateMessage"
     fn DispatchMessageW(msg: u64) -> u64 = "DispatchMessageW"
-}
-
-extern service Host {
-    fn blood_win_hwnd_for_host(host: u64) -> u64 = "blood_win_hwnd_for_host"
+    fn CreateWindowExA(ex: u32, cls: std.ffi.CStr, title: std.ffi.CStr, style: u32, x: i32, y: i32, w: i32, h: i32, parent: u64, menu: u64, inst: u64, param: u64) -> u64 = "CreateWindowExA"
+    fn ShowWindow(hwnd: u64, cmd: i32) -> i32 = "ShowWindow"
+    fn SetForegroundWindow(hwnd: u64) -> i32 = "SetForegroundWindow"
+    fn GetSystemMetrics(idx: i32) -> i32 = "GetSystemMetrics"
 }
 
 extern service Eng {
@@ -22,59 +22,39 @@ extern service Eng {
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost } {
-        let sh = ui.Window.open(900.0, 600.0, "LIT probe", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
-        if !sh.is_open() {
-            dbg(999u64)
-            return 2u8
-        }
-        provide { std.Unsafe } { provide { K32, Host, Eng } {
-            let hh = sh.host_handle()
-            let hwnd = Host.blood_win_hwnd_for_host(hh)
-            dbg(hh)
-            dbg(hwnd)
-            let lib = K32.LoadLibraryA(c"C:\\Users\\pocot\\AppData\\Local\\Temp\\opencode\\spike2\\litengine.dll")
-            dbg(lib)
-            if lib == 0u64 { return 1u8 }
-            let pconst = K32.GetProcAddress(lib, c"lit_probe_const")
-            dbg(Eng.cst(pconst))
-            let pstart = K32.GetProcAddress(lib, c"lit_probe_start")
-            dbg(pstart)
-            let pstage0 = K32.GetProcAddress(lib, c"lit_probe_stage")
-            dbg(pstage0)
-            let pstage = K32.GetProcAddress(lib, c"lit_probe_stage")
-            let phr = K32.GetProcAddress(lib, c"lit_probe_hr")
-            let st = K32.VirtualAlloc(0u64, 4096u64, 0x3000u32, 0x04u32)
-            let _ = Eng.start(pstart, hwnd, st)
-            dbg(st)
-            let cell = K32.VirtualAlloc(0u64, 4096u64, 0x3000u32, 0x04u32)
-            std.ffi.MutPtr<u64>.from_raw(cell).write(0x1234u64)
-            dbg(std.ffi.Ptr<u64>.from_raw(cell).read())
-            dbg(cell)
-            let msg = K32.VirtualAlloc(0u64, 4096u64, 0x3000u32, 0x04u32)
-            let t0 = std.perf.now_ns()
-            while std.perf.now_ns() - t0 < 10_000_000_000u64 {
-                while K32.PeekMessageW(msg, 0u64, 0u32, 0u32, 1u32) != 0i32 {
-                    let _ = K32.TranslateMessage(msg)
-                    let _ = K32.DispatchMessageW(msg)
-                }
-                let raw = std.ffi.Ptr<u64>.from_raw(st + 64u64).read()
-                dbg(raw)
-                let s = Eng.stage(pstage, st)
-                dbg(s)
-                dbg(Eng.hr(phr, st))
-                K32.Sleep(500u32)
+    provide { std.Unsafe } { provide { K32, Eng } {
+        let sw = K32.GetSystemMetrics(0i32)
+        let shh = K32.GetSystemMetrics(1i32)
+        let ww = 1100i32
+        let wh = 760i32
+        let x = (sw - ww) / 2i32
+        let y = (shh - wh) / 2i32
+        let hwnd = K32.CreateWindowExA(0u32, c"STATIC", c"LIT Browser", 0x10CF0000u32, x, y, ww, wh, 0u64, 0u64, 0u64, 0u64)
+        dbg(hwnd)
+        if hwnd == 0u64 { return 3u8 }
+        let _ = K32.ShowWindow(hwnd, 5i32)
+        let _ = K32.SetForegroundWindow(hwnd)
+        let lib = K32.LoadLibraryA(c"C:\\Users\\pocot\\AppData\\Local\\Temp\\opencode\\spike2\\litengine.dll")
+        dbg(lib)
+        if lib == 0u64 { return 1u8 }
+        let pstart = K32.GetProcAddress(lib, c"lit_probe_start")
+        let pstage = K32.GetProcAddress(lib, c"lit_probe_stage")
+        let phr = K32.GetProcAddress(lib, c"lit_probe_hr")
+        let st = K32.VirtualAlloc(0u64, 4096u64, 0x3000u32, 0x04u32)
+        let _ = Eng.start(pstart, hwnd, st)
+        let msg = K32.VirtualAlloc(0u64, 4096u64, 0x3000u32, 0x04u32)
+        let t0 = std.perf.now_ns()
+        while std.perf.now_ns() - t0 < 1_800_000_000_000u64 {
+            while K32.PeekMessageW(msg, 0u64, 0u32, 0u32, 1u32) != 0i32 {
+                let _ = K32.TranslateMessage(msg)
+                let _ = K32.DispatchMessageW(msg)
             }
-            dbg(Eng.stage(pstage, st))
+            let s = Eng.stage(pstage, st)
+            dbg(s)
             dbg(Eng.hr(phr, st))
-        } }
-    }
+            K32.Sleep(250u32)
+        }
+    } }
     return 0u8
 }
-
-
-
-
-
-
 

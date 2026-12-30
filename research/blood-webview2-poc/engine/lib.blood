@@ -10,6 +10,7 @@ extern service K32 {
 extern service Com {
     @indirect fn create_env(fn_ptr: u64, browser: u64, user_data: u64, opts: u64, handler: u64) -> i32
     @indirect fn create_ctrl(fn_ptr: u64, this: u64, hwnd: u64, handler: u64) -> i32
+    @indirect fn addref_obj(fn_ptr: u64, this: u64) -> u32
     @indirect fn put_is_visible(fn_ptr: u64, this: u64, visible: i32) -> i32
     @indirect fn put_bounds(fn_ptr: u64, this: u64, rect: u64) -> i32
     @indirect fn get_core(fn_ptr: u64, this: u64, out_ptr: u64) -> i32
@@ -50,13 +51,35 @@ fn state_of(this: u64) -> u64 needs { std.Unsafe } {
     return rd64(this + 16u64)
 }
 
+fn rd16(a: u64) -> u16 needs { std.Unsafe } {
+    return std.ffi.Ptr<u16>.from_raw(a).read()
+}
+fn is_iunknown(riid: u64) -> bool needs { std.Unsafe } {
+    return rd32(riid) == 0u32 && rd32(riid + 4u64) == 0u32 && rd32(riid + 8u64) == 0x000000c0u32 && rd32(riid + 12u64) == 0x46000000u32
+}
+fn is_env_handler_iid(riid: u64) -> bool needs { std.Unsafe } {
+    return rd32(riid) == 0x4e8a3389u32 && rd16(riid + 4u64) == 0xc9d8u16 && rd16(riid + 6u64) == 0x4bd2u16 && rd32(riid + 8u64) == 0x4f12b5b6u32 && rd32(riid + 12u64) == 0x4dc16ceeu32
+}
+fn is_ctrl_handler_iid(riid: u64) -> bool needs { std.Unsafe } {
+    return rd32(riid) == 0x6c4819f3u32 && rd16(riid + 4u64) == 0xc9b7u16 && rd16(riid + 6u64) == 0x4260u16 && rd32(riid + 8u64) == 0xf5c92781u32 && rd32(riid + 12u64) == 0x8cf6e7bdu32
+}
 @export("lit_cb_qi") pub fn lit_cb_qi(this: u64, riid: u64, ppv: u64) -> i32 {
     provide { std.Unsafe } {
-        if ppv != 0u64 {
-            wr64(ppv, this)
+        if ppv == 0u64 { return -2147467261i32 }
+        if riid == 0u64 {
+            wr64(ppv, 0u64)
+            return -2147467262i32
         }
+        let st = state_of(this)
+        let is_ctrl = rd64(st + 40u64) == this
+        let ok = is_iunknown(riid) || (is_ctrl && is_ctrl_handler_iid(riid)) || (!is_ctrl && is_env_handler_iid(riid))
+        if ok {
+            wr64(ppv, this)
+            return 0i32
+        }
+        wr64(ppv, 0u64)
+        return -2147467262i32
     }
-    return 0i32
 }
 @export("lit_cb_addref") pub fn lit_cb_addref(this: u64) -> u32 { return 2u32 }
 @export("lit_cb_release") pub fn lit_cb_release(this: u64) -> u32 { return 1u32 }
@@ -73,7 +96,12 @@ fn state_of(this: u64) -> u64 needs { std.Unsafe } {
             wr64(st + 64u64, 4u64)
             return 0i32
         }
+        let vte0 = rd64(env)
+        let _are = provide { Com } {
+            Com.addref_obj(rd64(vte0 + 8u64), env)
+        }
         wr64(st + 16u64, env)
+        wr64(st + 160u64, env)
         wr64(st + 64u64, 5u64)
         let vt = rd64(env)
         let create_ctrl_fn = rd64(vt + 24u64)
@@ -83,6 +111,7 @@ fn state_of(this: u64) -> u64 needs { std.Unsafe } {
             Com.create_ctrl(create_ctrl_fn, env, hwnd, h)
         }
         wr32(st + 72u64, r.to_u32())
+        wr32(st + 204u64, r.to_u32())
         if r < 0i32 { wr64(st + 64u64, 6u64) } else { wr64(st + 64u64, 7u64) }
     }
     return 0i32
@@ -92,6 +121,7 @@ fn state_of(this: u64) -> u64 needs { std.Unsafe } {
     provide { std.Unsafe } {
         let st = state_of(this)
         wr32(st + 72u64, hr.to_u32())
+        wr32(st + 196u64, hr.to_u32())
         if hr < 0i32 {
             wr64(st + 64u64, 8u64)
             return 0i32
@@ -101,11 +131,16 @@ fn state_of(this: u64) -> u64 needs { std.Unsafe } {
             return 0i32
         }
         wr64(st + 24u64, ctrl)
+        wr64(st + 168u64, ctrl)
         let vt = rd64(ctrl)
+        let _arc = provide { Com } {
+            Com.addref_obj(rd64(vt + 8u64), ctrl)
+        }
         let r1 = provide { Com } {
             Com.put_is_visible(rd64(vt + 32u64), ctrl, 1i32)
         }
         wr32(st + 72u64, r1.to_u32())
+        wr32(st + 184u64, r1.to_u32())
         wr32(st + 128u64, 0u32)
         wr32(st + 132u64, 0u32)
         wr32(st + 136u64, 900u32)
@@ -114,16 +149,19 @@ fn state_of(this: u64) -> u64 needs { std.Unsafe } {
             Com.put_bounds(rd64(vt + 48u64), ctrl, st + 128u64)
         }
         wr32(st + 72u64, r2.to_u32())
+        wr32(st + 188u64, r2.to_u32())
         let r3 = provide { Com } {
             Com.get_core(rd64(vt + 200u64), ctrl, st + 32u64)
         }
         wr32(st + 72u64, r3.to_u32())
+        wr32(st + 192u64, r3.to_u32())
         let wv = rd64(st + 32u64)
+        wr64(st + 176u64, wv)
         wr64(st + 64u64, 11u64)
         if wv != 0u64 {
             let wvt = rd64(wv)
             let r4 = provide { Com } {
-                Com.navigate(rd64(wvt + 40u64), wv, st + 512u64)
+                Com.navigate(rd64(wvt + 40u64), wv, st + 256u64)
             }
             wr32(st + 72u64, r4.to_u32())
             if r4 < 0i32 { wr64(st + 64u64, 12u64) } else { wr64(st + 64u64, 13u64) }
@@ -164,7 +202,7 @@ fn state_of(this: u64) -> u64 needs { std.Unsafe } {
             wr64(st + 64u64, 3u64)
             return st
         }
-        widen_ascii(st + 256u64, c"https://example.com")
+        widen_ascii(st + 256u64, c"https://www.youtube.com/")
         widen_ascii(st + 512u64, c"C:\\Users\\pocot\\AppData\\Local\\Temp\\opencode\\spike2\\udata")
         dbg(105u64)
         let mod = K32.GetModuleHandleA(c"litengine.dll")
@@ -208,6 +246,7 @@ fn state_of(this: u64) -> u64 needs { std.Unsafe } {
         }
         dbg(108u64)
         dbg(r)
+        wr32(st + 200u64, r.to_u32())
         wr32(st + 72u64, r.to_u32())
         if r < 0i32 { wr64(st + 64u64, 5u64) } else { wr64(st + 64u64, 6u64) }
         dbg(st)
@@ -224,3 +263,10 @@ fn state_of(this: u64) -> u64 needs { std.Unsafe } {
     return 1234605616436508552u64
 }
 
+
+
+@export("lit_probe_slot") pub fn lit_probe_slot(state: u64, off: u64) -> u64 {
+    let v: u64 = 0u64
+    provide { std.Unsafe } { v = rd64(state + off) }
+    return v
+}

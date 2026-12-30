@@ -9,9 +9,11 @@ Package {
     ]
     ffi: Ffi { symbols: [
         "LoadLibraryA", "GetProcAddress", "blood_win_hwnd_for_host",
-        "PeekMessageW", "TranslateMessage", "DispatchMessageW", "Sleep", "VirtualAlloc", "@indirect"
+        "PeekMessageW", "TranslateMessage", "DispatchMessageW", "Sleep", "VirtualAlloc", "CreateWindowExA", "ShowWindow", "SetForegroundWindow", "GetSystemMetrics", "@indirect"
     ] }
 }
+
+
 
 
 
