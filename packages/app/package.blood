@@ -5,7 +5,7 @@ Package {
     windows: Windows { icon: "assets/lit-browser.ico", product: "LIT Browser", description: "Fast, private, agent-ready browser" }
     ffi: Ffi {
         symbols: ["LoadLibraryA", "GetProcAddress", "blood_win_hwnd_for_host", "GetClientRect", "@indirect"]
-        windows: Link { libs: ["user32"] }
+        windows: Link { libs: ["user32"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
     deps: [
         Dep { name: "browser", source: .Path { path: "../browser" } }
