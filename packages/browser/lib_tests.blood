@@ -72,3 +72,29 @@ test "agent group close never removes user tabs" {
     assert s.find_index(user).is_some()
     assert s.find_index(other).is_some()
 }
+
+test "history back and forward per tab" {
+    let s = BrowserState.new()
+    let a = s.open("A", "https://a.com", 1)
+    let b = s.open("B", "https://b.com", 2)
+    assert s.navigate(a, "https://a.com/2", "", 3)
+    assert s.navigate(a, "https://a.com/3", "", 4)
+    assert s.tabs[0].back.len() == 2
+    assert s.go_back(a, 5) == .Some("https://a.com/2")
+    assert s.tabs[0].url == "https://a.com/2"
+    assert s.go_forward(a, 6) == .Some("https://a.com/3")
+    assert s.tabs[1].url == "https://b.com"
+    assert s.go_forward(a, 7).is_none()
+    assert s.navigate(a, "example.com/new", "", 8)
+    assert s.tabs[0].forward.len() == 0
+}
+
+test "engine url and title sync updates tab without history" {
+    let s = BrowserState.new()
+    let a = s.open("A", "https://a.com", 1)
+    assert s.sync_from_engine(a, "https://a.com/final", "Final", 2)
+    assert s.tabs[0].url == "https://a.com/final"
+    assert s.tabs[0].title == "Final"
+    assert s.tabs[0].back.len() == 0
+    assert !s.sync_from_engine(99, "x", "y", 3)
+}

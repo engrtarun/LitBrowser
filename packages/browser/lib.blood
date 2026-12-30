@@ -17,6 +17,8 @@ pub const LOW_MEMORY_PERCENT: u64 = 8
     pub agent: bool
     pub group: str
     pub last_used: u64
+    pub back: Vec<str>
+    pub forward: Vec<str>
 }
 
 @derive(std.Json) pub struct BrowserState {
@@ -57,7 +59,7 @@ pub fn BrowserState.open_grouped(mut s: BrowserState, title: str, url: str, now:
     s.next_id = s.next_id + 1
     s.tabs.push(Tab { id: id, title: title.clone(), url: url.clone(), state: TabState.Active,
         pinned: false, media: false, busy: false, dirty: false, agent: agent,
-        group: group.clone(), last_used: now })
+        group: group.clone(), last_used: now, back: Vec.new(), forward: Vec.new() })
     s.selected = id
     if agent { s.private_mode = false }
     id
@@ -80,10 +82,51 @@ pub fn BrowserState.navigate(mut s: BrowserState, id: u64, url: str, title: str,
     for t in mut s.tabs {
         t.state = if t.id == id { TabState.Active } else { TabState.Hidden }
     }
+    let prev = s.tabs[idx].url.clone()
+    if prev != clean && prev != "about:start" {
+        s.tabs[idx].back.push(prev)
+        s.tabs[idx].forward.clear()
+    }
     s.tabs[idx].url = clean.clone()
     s.tabs[idx].title = if title.is_empty() { clean } else { title.clone() }
     s.tabs[idx].last_used = now
     s.selected = id
+    true
+}
+
+pub fn BrowserState.go_back(mut s: BrowserState, id: u64, now: u64) -> Option<str> {
+    let .Some(idx) = s.find_index(id) else { return .None }
+    if s.tabs[idx].back.len() == 0 { return .None }
+    let n = s.tabs[idx].back.len()
+    let target = s.tabs[idx].back[n - 1].clone()
+    s.tabs[idx].back.truncate(n - 1)
+    s.tabs[idx].forward.push(s.tabs[idx].url.clone())
+    s.tabs[idx].url = target.clone()
+    s.tabs[idx].title = target.clone()
+    s.tabs[idx].last_used = now
+    s.selected = id
+    .Some(target)
+}
+
+pub fn BrowserState.go_forward(mut s: BrowserState, id: u64, now: u64) -> Option<str> {
+    let .Some(idx) = s.find_index(id) else { return .None }
+    if s.tabs[idx].forward.len() == 0 { return .None }
+    let n = s.tabs[idx].forward.len()
+    let target = s.tabs[idx].forward[n - 1].clone()
+    s.tabs[idx].forward.truncate(n - 1)
+    s.tabs[idx].back.push(s.tabs[idx].url.clone())
+    s.tabs[idx].url = target.clone()
+    s.tabs[idx].title = target.clone()
+    s.tabs[idx].last_used = now
+    s.selected = id
+    .Some(target)
+}
+
+pub fn BrowserState.sync_from_engine(mut s: BrowserState, id: u64, url: str, title: str, now: u64) -> bool {
+    let .Some(idx) = s.find_index(id) else { return false }
+    if url.len() > 0 { s.tabs[idx].url = url.clone() }
+    if title.len() > 0 { s.tabs[idx].title = title.clone() }
+    s.tabs[idx].last_used = now
     true
 }
 

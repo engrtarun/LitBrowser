@@ -1,0 +1,56 @@
+name: Bug report
+description: Report a verified or reproducible LIT Browser defect
+title: "[BUG] "
+labels: ["type:bug", "status:needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read `docs/SOURCE_OF_TRUTH.md` and `AGENTS.md` first. Blood only (D-001).
+  - type: textarea
+    id: summary
+    attributes:
+      label: What broke
+      description: One sentence, exact behavior
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      description: Commands, inputs, environment
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected vs actual
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - area:app
+        - area:engine
+        - area:browser-core
+        - area:mcp
+        - type:ci
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      options:
+        - priority:p0
+        - priority:p1
+        - priority:p2
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Proof
+      description: `blood check` / `blood test` output, screenshot, or probe log

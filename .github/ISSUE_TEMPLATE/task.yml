@@ -1,0 +1,46 @@
+name: Task
+description: Implementation, guardrail, or maintenance work item
+title: "[TASK] "
+labels: ["status:needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Read `docs/SOURCE_OF_TRUTH.md` and `AGENTS.md` first. Blood only (D-001).
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What must be true when done
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Checkbox list, each item verifiable by a command or probe
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - area:app
+        - area:engine
+        - area:browser-core
+        - area:mcp
+        - type:ci
+        - type:docs
+    validations:
+      required: true
+  - type: dropdown
+    id: priority
+    attributes:
+      label: Priority
+      options:
+        - priority:p0
+        - priority:p1
+        - priority:p2
+    validations:
+      required: true

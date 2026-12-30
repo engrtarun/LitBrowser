@@ -1,6 +1,6 @@
 Package {
     name: "browser.mcp"
-    version: "0.1.0"
+    version: "0.0.1"
     deps: [
         Dep { name: "browser", source: .Path { path: "../browser" } }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }

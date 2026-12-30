@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, source-of-truth]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BLOOD_VERSION: "0.0.26"
+
+jobs:
+  d001-ban:
+    name: d001-ban
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Collect changed files
+        id: files
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git diff --name-only "origin/${{ github.base_ref }}...HEAD"
+          else
+            git ls-files
+          fi | sort -u > changed.txt
+          echo "count=$(wc -l < changed.txt)" >> "$GITHUB_OUTPUT"
+          echo "Checking $(wc -l < changed.txt) files"
+          cat changed.txt
+      - name: D-001 no non-Blood runtime
+        run: python3 tools/ci/d001_ban.py $(cat changed.txt)
+
+  forbidden-chats-assets:
+    name: forbidden-chats-assets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Collect changed files
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            git diff --name-only "origin/${{ github.base_ref }}...HEAD"
+          else
+            git ls-files
+          fi | sort -u > changed.txt
+          cat changed.txt
+      - name: No chat exports, screenshots or binaries
+        run: python3 tools/ci/forbidden_assets.py $(cat changed.txt)
+
+  pr-hygiene:
+    name: pr-hygiene
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Title and issue link
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: python3 tools/ci/pr_hygiene.py
+      - name: Not a pull request
+        if: github.event_name != 'pull_request'
+        run: echo "push build, hygiene gate applies to pull requests only"
+
+  blood-check:
+    name: blood-check
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: acifani/setup-blood@ad1446db69e23a2badbdf54ec6f10f6fbffbdf04
+        with:
+          blood-version: ${{ env.BLOOD_VERSION }}
+          cache: true
+      - name: blood pkg fetch
+        run: blood pkg fetch
+      - name: blood check
+        run: blood check
+
+  blood-test:
+    name: blood-test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: acifani/setup-blood@ad1446db69e23a2badbdf54ec6f10f6fbffbdf04
+        with:
+          blood-version: ${{ env.BLOOD_VERSION }}
+          cache: true
+      - name: blood pkg fetch
+        run: blood pkg fetch
+      - name: blood test
+        run: blood test
