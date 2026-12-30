@@ -47,6 +47,38 @@ class SecurityGateTest(unittest.TestCase):
     def test_baseline_present_in_repo(self):
         self.assertEqual(sg.check_baseline(), [])
 
+    def test_empty_body_fails(self):
+        errs = sg.check_body("")
+        self.assertTrue(any("no '## Security' section" in e for e in errs))
+
+    def test_missing_review_file_fails(self):
+        body = GOOD_BODY.replace("0001-initial-security-baseline.md", "9999-does-not-exist.md")
+        errs = sg.check_body(body)
+        self.assertTrue(any("does not exist" in e for e in errs))
+
+    def test_open_high_finding_fails(self):
+        review = (
+            "## Findings\n\n| ID | Severity | Finding | Status | Owner / date |\n"
+            "| --- | --- | --- | --- | --- |\n"
+            "| F-001 | High | example | Open | maintainer / before release |\n\n"
+            "## Verdict\n"
+        )
+        self.assertEqual(sg.open_blocking_findings(review), ["F-001"])
+
+    def test_resolved_high_finding_passes(self):
+        review = (
+            "## Findings\n\n| F-001 | High | example | Resolved 2026-12-31 | maintainer |\n\n"
+            "## Verdict\n"
+        )
+        self.assertEqual(sg.open_blocking_findings(review), [])
+
+    def test_open_medium_finding_allowed(self):
+        review = (
+            "## Findings\n\n| F-002 | Medium | example | Open | maintainer / dated |\n\n"
+            "## Verdict\n"
+        )
+        self.assertEqual(sg.open_blocking_findings(review), [])
+
 
 if __name__ == "__main__":
     unittest.main()

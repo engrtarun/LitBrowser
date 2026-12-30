@@ -34,14 +34,14 @@ Status as of `46b8faa` + this PR. Evidence = file:line in this tree.
 | SEC-1.1 | PASS | no key-shaped strings in `packages/`; only `GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}` in `release.yml:73` |
 | SEC-1.2 | PASS | `.gitignore` now covers `.env*`, `.dev.vars`, `AUDIT.md` (this PR); history scan clean |
 | SEC-1.3 | PASS | `release.yml:73` uses the Actions-provided token, no hardcoded fallback |
-| SEC-1.4 | PASS | `tools/` scripts print gate names/results only; no user data logged |
-| SEC-1.5 | PASS | single environment (GitHub Actions secrets); no preview/prod split exists |
+| SEC-1.4 | CAN'T VERIFY | gate scripts inspected statically (they print gate names/results only), but no app logger or runtime log scan exists yet. Settle: scan CI + app output once logging lands |
+| SEC-1.5 | CAN'T VERIFY | only repo-scoped `GITHUB_TOKEN` exists; no dev/release credential split or leak-revocation runbook exercised yet. Settle when release signing/deploy credentials land |
 | SEC-2.1–2.7 | N/A | no login, cookies, passwords or accounts in v1 (threat-model §5); rule kept in checklist §2 |
 | SEC-3.1 | N/A | no user records or roles |
 | SEC-3.2 | N/A | no contributions/approval flow |
 | SEC-3.3 | PASS | release only via `workflow_dispatch` in `release.yml:24-31`; no debug routes in `packages/app/main.blood` |
 | SEC-3.4 | N/A | no server actions |
-| SEC-3.5 | PASS | no routes/listeners in tracked code (`grep` for HTTP server: none) |
+| SEC-3.5 | N/A | issue #47 maps PDF 3.5 N/A: no user records, routes, or admin panel exist; `grep` for HTTP server/listener in tracked code: none. Re-check if any route or admin surface lands |
 | SEC-3.6 | CAN'T VERIFY | persistence not implemented; settle when state files land — tracked as F-004 |
 | SEC-3.7 | N/A | no web routes |
 | SEC-4.1 | N/A | no database yet; rule ready (checklist §4) |
@@ -66,7 +66,7 @@ Status as of `46b8faa` + this PR. Evidence = file:line in this tree.
 | SEC-6.3 | N/A | no public API |
 | SEC-6.4 | N/A | no public forms |
 | SEC-6.5 | PASS | no CORS headers anywhere (no server) |
-| SEC-6.6 | PASS | tab suspend/discard `lib.blood:177,218-224`; hard caps re-check with persistence (F-004) |
+| SEC-6.6 | CAN'T VERIFY | suspend/discard exists (`lib.blood:177,218-224`) but no hard cap on tab/history rows yet; settle with persistence (F-004) |
 | SEC-6.7 | N/A | no listener/CSRF surface; rule ready |
 | SEC-7.1 | PASS | `package.lock:7-8` blake3 + commit `5e39bf1d…`; `http` pinned `refs/tags/v0.0.26` (`package.lock:39`) |
 | SEC-7.2 | PASS | `BLOOD_VERSION = 0.0.26` pin in `ci.yml`; `blood-check`/`blood-test` green on every PR |
@@ -77,7 +77,7 @@ Status as of `46b8faa` + this PR. Evidence = file:line in this tree.
 | SEC-8.1 | PASS | `release.yml` builds zip + `SHA256SUMS.txt`, manual dispatch only |
 | SEC-8.2 | PASS | no `*.exe` in `git ls-tree` (48 files); `packages/app/.gitignore:2` = `*.exe` |
 | SEC-8.3 | N/A | no TLS termination in-app |
-| SEC-8.4 | PASS | release file list = exe + LICENSE + THIRD_PARTY_NOTICES (`release.yml`); `.env*`/`.git` ignored |
+| SEC-8.4 | CAN'T VERIFY | `release.yml` lists exe + LICENSE + THIRD_PARTY_NOTICES, but no release artifact exists to inspect yet. Settle: list contents of the first release zip |
 | SEC-8.5 | PASS | gate tools log no user data |
 | SEC-8.6 | CAN'T VERIFY (F-005) | `GET /branches/main/protection` → 404, `required_status_checks: null` — branch protection not enabled, tracked in issue #12. Settle: API returns protection with the `docs/ci-gates.md` checks |
 | SEC-8.7 | PASS | `release.yml:73` uses `secrets.GITHUB_TOKEN`, no PAT in repo |
@@ -95,19 +95,19 @@ Status as of `46b8faa` + this PR. Evidence = file:line in this tree.
 
 | PDF | Status | Reason |
 | --- | --- | --- |
-| 1 Secrets (1.1-1.4) | PASS | SEC-1.* above: `.env*`/`.dev.vars`/`AUDIT.md` ignored, history scan clean, no secrets in code/logs |
+| 1 Secrets (1.1-1.4) | CAN'T VERIFY | SEC-1.1/1.2/1.3 PASS (`.env*`/`.dev.vars`/`AUDIT.md` ignored, history scan clean, no hardcoded secrets); SEC-1.4/1.5 CAN'T VERIFY above |
 | 2 Login (2.1-2.7) | N/A | no login in LitBrowser v1; SEC-2.*/AUTH rules kept ready |
-| 3 Access (3.1-3.6) | MIXED | 3.3 (no debug route in release) PASS, 3.6 (config/state routes off) PASS, 3.1/3.2/3.4/3.5 N/A — no user records |
-| 4 Database/files (4.1-4.6) | MIXED | 4.1/4.2 N/A (no DB) with rules ready; 4.3 N/A (no uploads) rule ready; 4.4 FAIL→F-001 (zip sha256); 4.5 N/A (no Supabase) ; backup story → F-004 |
-| 5 Input/output (5.1-5.6) | MIXED | 5.1/5.2/5.3 PASS (URL boundary + tests, no HTML); 5.4 PASS (no app fetch); 5.5 PASS; 5.6 CAN'T VERIFY (no error UI yet); 5.8/5.9 PASS (WebView2 review pending = 5.8 CAN'T VERIFY) |
-| 6 API abuse (6.1-6.6) | MIXED | 6.1 PASS (bounded retries, sleep constants); 6.2 PASS (no IPs, no `X-Forwarded-For`); 6.3/6.6 N/A (no API); 6.5 PASS (no CORS); 6.7 rule ready for future listener |
+| 3 Access (3.1-3.6) | CAN'T VERIFY | SEC-3.3 PASS (dispatch-only release, no debug route); SEC-3.1/3.2/3.4/3.5 N/A per issue #47 map; SEC-3.6 CAN'T VERIFY (persistence not implemented, F-004) |
+| 4 Database/files (4.1-4.6) | FAIL | SEC-4.1/4.2/4.3/4.5/4.6/4.7 N/A (no DB, uploads, or Supabase); SEC-4.4 FAIL → F-001 (`webview2.zip` allowlist has no sha256) |
+| 5 Input/output (5.1-5.6, 5.8-5.10) | CAN'T VERIFY | SEC-5.1/5.2/5.3/5.4/5.5/5.9/5.10 PASS (URL boundary + tests, no raw HTML, no app fetch, pinned release checksums, scoped FFI); SEC-5.6 and 5.8 CAN'T VERIFY (no error UI, WebView2 options not wired); SEC-5.7 N/A |
+| 6 API abuse (6.1-6.6) | CAN'T VERIFY | SEC-6.1 PASS (no polling/retry loops, sleep constants); SEC-6.2/6.3/6.4/6.5/6.7 N/A (no IPs, API, forms, CORS, or listener); SEC-6.6 CAN'T VERIFY (suspend/discard exists, caps pending F-004) |
 | 7 Payments (7.1-7.6) | N/A | no payments |
-| 8 AI/MCP (8.1-8.5) | N/A today | no LLM calls shipped; `packages/mcp/lib.blood:3` stub; rules recorded in threat-model T21-T24/T28 |
-| 9 Dependencies (9.1-9.4) | MIXED | 9.1 PASS (lockfile pins); 9.2 PASS (toolchain pin + CI tests); 9.3 FAIL→F-002/F-003 (no audit/Dependabot/CodeQL, floating checkout tag); 9.4 CAN'T VERIFY (borrowed-code scan) |
-| 10 Deployment (10.1-10.5) | MIXED | 10.1 PASS (SHA256SUMS, dispatch-only); 10.2 PASS (no debug, exe not committed); 10.4 PASS (`.env`/`.git` not shipped); 10.5 PASS (PII-free logs); 10.3 → branch protection F-005 |
-| 11 Cost/code health (11.1-11.3) | PASS | no polling, no recursive loops, no duplicate engine (D-001) |
-| 12 Privacy/legal (12.1-12.3) | MIXED | 12.1 N/A (no data leaves device — required when remote lands); 12.2 PASS (no analytics/ads); 12.3 CAN'T VERIFY (deletion story = F-004); 12.7 N/A (no accounts) |
-| 13 Mobile (13.1-13.7) | N/A | no Expo/mobile app; 13.4 maps to SEC-5.1/5.8 (trusted URLs, minimal bridge) which PASS/CAN'T VERIFY as above |
+| 8 AI/MCP (8.1-8.5) | N/A | no LLM calls shipped; `packages/mcp/lib.blood:3` stub; rules recorded in threat-model T21-T24/T28 |
+| 9 Dependencies (9.1-9.4) | FAIL | SEC-7.1/7.2 PASS (lockfile + toolchain pins); SEC-7.3 FAIL → F-002/F-003 (no audit/Dependabot/CodeQL, floating checkout tag); SEC-7.4/7.6 CAN'T VERIFY (package lifecycle + borrowed-code scan not run); SEC-7.5 N/A |
+| 10 Deployment (10.1-10.5) | CAN'T VERIFY | SEC-8.1/8.2/8.5/8.7 PASS (SHA256SUMS, dispatch-only, no debug/exe committed, GITHUB_TOKEN only); SEC-8.4 and 8.6 CAN'T VERIFY (release artifact not inspected, branch protection F-005); SEC-8.3 N/A |
+| 11 Cost/code health (11.1-11.3) | PASS | SEC-9.1/9.3/9.4 PASS (no polling/recursion, D-001 Blood-only, sleep/discard bounds); SEC-9.2 N/A (no persistence) |
+| 12 Privacy/legal (12.1-12.3) | CAN'T VERIFY | SEC-10.2 PASS (no analytics/ads); SEC-10.1/10.4 N/A (nothing leaves device, no accounts); SEC-10.3 CAN'T VERIFY (deletion story = F-004) |
+| 13 Mobile (13.1-13.7) | CAN'T VERIFY | no Expo/mobile app → 13.1-13.3, 13.5-13.7 N/A; 13.4 (WebView2 isolation) maps to SEC-5.8 which is CAN'T VERIFY |
 
 ## Map C — BlackStudy T1-T28
 
@@ -163,7 +163,7 @@ sync/auth service ships. Source: BlackStudy `docs/security/auth-logic-bug-list.m
 | AUTH-05 | N/A | AUTH-13 | N/A | AUTH-21 | N/A |
 | AUTH-06 | N/A | AUTH-14 | N/A | AUTH-22 | N/A |
 | AUTH-07 | N/A | AUTH-15 | N/A | AUTH-23 | N/A |
-| AUTH-08 | N/A | AUTH-16 | | | |
+| AUTH-08 | N/A | AUTH-16 | N/A | | |
 
 ## Findings
 

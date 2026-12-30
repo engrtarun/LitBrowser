@@ -36,8 +36,9 @@ with `PASS` / `FAIL` / `N/A` / `CAN'T VERIFY` and a reason.
 ## What is committed and what is not
 
 - **Committed:** this folder, the checklist, the template, completed reviews
-  with masked evidence, and reference attribution (the PDF itself is not
-  redistributed — this repo is public).
+  with masked evidence, reference attribution, and the reference PDF
+  (`references/pre-launch-security-audit-v2.0.pdf`, committed by owner decision
+  2026-12-31, sha256 recorded in the baseline review).
 - **Not committed:** `AUDIT.md` (local working report, git-ignored), raw logs
   that contain browsing data or personal data, any `.env`/`.dev.vars` value.
 

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Security gate (issue #47): baseline docs exist, SECURITY.md is real, and a
-PR body carries a filled Security section with a reviews/NNNN-*.md reference.
+PR body carries a filled Security section whose named review file exists and
+has no open Critical/High finding.
 
 Baseline checks always run. PR checks run only when PR_BODY is set (pull_request
-events), so push runs stay green.
+events), so push runs stay green. An empty PR_BODY on a pull_request event fails.
 """
 import os
 import pathlib
@@ -57,6 +58,45 @@ def security_section(body: str) -> str | None:
     return m.group(1) if m else None
 
 
+REVIEW_PATH_RE = re.compile(r"docs/security/reviews/\d{4}-[\w-]+\.md")
+RESOLVED_RE = re.compile(r"^\s*(resolved|closed|fixed|done)\b", flags=re.I)
+BLOCKING_SEVERITIES = {"critical", "high"}
+
+
+def open_blocking_findings(review_text: str) -> list[str]:
+    """Rows in the `## Findings` table whose severity is Critical/High and whose
+    status is not Resolved/Closed/Fixed/Done."""
+    out = []
+    in_findings = False
+    for line in review_text.splitlines():
+        if line.startswith("## "):
+            in_findings = line.strip().lower() == "## findings"
+            continue
+        if not in_findings or not line.strip().startswith("|"):
+            continue
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if len(cells) < 4 or not cells[0].startswith("F-"):
+            continue
+        if cells[1].lower() in BLOCKING_SEVERITIES and not RESOLVED_RE.match(cells[3]):
+            out.append(cells[0])
+    return out
+
+
+def check_review(review_path: str) -> list[str]:
+    path = ROOT / review_path
+    if not path.is_file():
+        return [f"security review file does not exist: {review_path}"]
+    text = path.read_text(encoding="utf-8")
+    errors = []
+    for heading in ("## Findings", "## Verdict"):
+        if f"\n{heading}\n" not in f"\n{text}\n":
+            errors.append(f"{review_path}: missing '{heading}' section")
+    blocking = open_blocking_findings(text)
+    if blocking:
+        errors.append(f"{review_path}: open Critical/High finding(s): {', '.join(blocking)}")
+    return errors
+
+
 def check_body(body: str) -> list[str]:
     errors = []
     section = security_section(body)
@@ -65,24 +105,28 @@ def check_body(body: str) -> list[str]:
     for pattern, label in REQUIRED_BOXES:
         if not re.search(pattern, section, flags=re.I | re.M):
             errors.append(f"Security section: missing checked box for {label}")
-    if not re.search(r"docs/security/reviews/\d{4}-[\w-]+\.md", section):
+    paths = sorted(set(REVIEW_PATH_RE.findall(section)))
+    if not paths:
         errors.append("Security section: no docs/security/reviews/NNNN-*.md file named")
+    for rel in paths:
+        errors += check_review(rel)
     return errors
 
 
 def main() -> int:
     errors = check_baseline()
-    body = os.environ.get("PR_BODY", "").strip()
-    if body:
-        errors += check_body(body)
+    body = os.environ.get("PR_BODY")
+    checked_body = body is not None
+    if checked_body:
+        errors += check_body(body.strip())
     else:
-        print("security-gate: baseline only (no PR_BODY)")
+        print("security-gate: baseline only (PR_BODY not set)")
     if errors:
         for e in errors:
             print(f"security-gate: FAIL: {e}")
         return 1
     print("security-gate: OK (baseline docs present, SECURITY.md real"
-          + (", PR security section filled" if body else "") + ")")
+          + (", PR security section filled" if checked_body else "") + ")")
     return 0
 
 
