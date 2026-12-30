@@ -17,6 +17,33 @@ env:
   BLOOD_VERSION: "0.0.26"
 
 jobs:
+  ancestry-guard:
+    name: ancestry-guard
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Push must be a fast-forward
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          zero=0000000000000000000000000000000000000000
+          if [ "$BEFORE" = "$zero" ]; then
+            echo "FAIL: branch creation or force push on $GITHUB_REF (before is all zeros)"
+            exit 1
+          fi
+          if git merge-base --is-ancestor "$BEFORE" "$GITHUB_SHA"; then
+            echo "OK: $BEFORE is an ancestor of $GITHUB_SHA"
+          else
+            echo "FAIL: history rewritten - $BEFORE is not an ancestor of $GITHUB_SHA"
+            exit 1
+          fi
+      - name: Pull request build
+        if: github.event_name != 'push'
+        run: echo "PR: linear history and strict up-to-date are enforced by branch protection"
+
   d001-ban:
     name: d001-ban
     runs-on: ubuntu-latest
