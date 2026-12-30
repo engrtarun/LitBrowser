@@ -11,7 +11,8 @@ The canonical project is the local workspace at `C:\Users\pocot\LIT-Browser`. Th
 - `packages/browser` - pure browser state core (tabs, protection, LRU reclaim, URL normalization/schemes, search/address resolution) with unit tests.
 - `packages/app` - native desktop app shell and UI (Blood UI only): Firefox-style tab strip and toolbar, address bar navigation state, tab sleep/wake/pin, agent tests.
 - `packages/mcp` - local MCP bridge for agents (work in progress).
-- `docs/ENGINE.md` - WebView2 engine status. Rendering is proven in a standalone Blood spike; production wiring into `packages/app` is the next milestone.
+- `packages/engine` - pure-Blood WebView2 engine (`litengine.dll` cdylib): COM embedding, navigation, popup content host, fit/DPI bounds.
+- `docs/ENGINE.md` - WebView2 engine status. The engine is wired into `packages/app` and loads pages via a WebView2 popup host positioned over the Blood shell content area.
 - `C:\Users\pocot\Downloads\lit browser chats` - shared agent chat exports, kept outside the repository.
 
 ## Current release
@@ -26,5 +27,5 @@ Latest published GitHub release: `v0.2.0` (Windows zip + SHA256SUMS). All releas
 
 ## Status notes
 
-- The app shell currently switches tabs and state; the embedded page view is still a placeholder card until the engine lands.
-- The WebView2 engine spike loads Edge WebView2 in-process from Blood, keeps the controller alive (AddRef in the completed handler), stays alive, and renders a live page (YouTube verified). See [`docs/ENGINE.md`](docs/ENGINE.md).
+- The embedded page view is live: the Blood shell hosts the `litengine.dll` WebView2 controller in a synced popup region below the toolbar; Google and YouTube load and navigate.
+- The WebView2 engine keeps the controller alive (AddRef in the completed handler), stays alive, and renders live pages. See [`docs/ENGINE.md`](docs/ENGINE.md).

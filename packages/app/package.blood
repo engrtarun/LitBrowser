@@ -2,9 +2,15 @@ Package {
     name: "lit"
     version: "0.0.1"
     entry: "lit.main"
+    windows: Windows { icon: "assets/lit-browser.ico", product: "LIT Browser", description: "Fast, private, agent-ready browser" }
+    ffi: Ffi {
+        symbols: ["LoadLibraryA", "GetProcAddress", "blood_win_hwnd_for_host", "GetClientRect", "@indirect"]
+        windows: Link { libs: ["user32"] }
+    }
     deps: [
         Dep { name: "browser", source: .Path { path: "../browser" } }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.tokens", source: .Blood }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
     ]
 }

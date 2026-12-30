@@ -1,0 +1,14 @@
+Package {
+    name: "litengine"
+    version: "0.0.1"
+    ffi: Ffi {
+        symbols: [
+            "LoadLibraryA", "GetModuleHandleA", "GetProcAddress", "VirtualAlloc",
+            "GetEnvironmentVariableW", "GetClientRect", "CreateWindowExA", "ClientToScreen", "SetWindowPos", "GetDpiForWindow",
+            "lit_engine_new", "lit_engine_navigate", "lit_engine_fit", "lit_engine_resize", "lit_engine_set_visible", "lit_engine_stage",
+            "lit_cb_qi", "lit_cb_addref", "lit_cb_release", "lit_cb_env_invoke", "lit_cb_ctrl_invoke",
+            "@indirect"
+        ]
+        windows: Link { libs: ["user32"] }
+    }
+}

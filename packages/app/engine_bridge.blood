@@ -1,0 +1,24 @@
+namespace lit
+
+/// Runtime bridge to the pure-Blood WebView2 engine (`litengine.dll` beside the exe).
+extern service EngineHost {
+    fn load_library(name: std.ffi.CStr) -> u64 = "LoadLibraryA"
+    fn get_proc(m: u64, name: std.ffi.CStr) -> u64 = "GetProcAddress"
+    fn hwnd_for_host(host: u64) -> u64 = "blood_win_hwnd_for_host"
+    @indirect fn new_ctx(fp: u64, hwnd: u64, url: [u8]) -> u64
+    @indirect fn navigate(fp: u64, st: u64, url: [u8]) -> i32
+    @indirect fn fit(fp: u64, st: u64, top: u32, bottom: u32) -> i32
+    @indirect fn resize(fp: u64, st: u64, left: u32, top: u32, right: u32, bottom: u32) -> i32
+    @indirect fn set_visible(fp: u64, st: u64, visible: i32) -> i32
+    @indirect fn stage(fp: u64, st: u64) -> u64
+}
+
+fn engine_navigate(fp: u64, ctx: u64, url: str) -> i32 needs { EngineHost } {
+    if fp == 0u64 || ctx == 0u64 { return -1i32 }
+    return EngineHost.navigate(fp, ctx, url)
+}
+
+fn engine_fit(fp: u64, ctx: u64, top: u32, bottom: u32) -> i32 needs { EngineHost } {
+    if fp == 0u64 || ctx == 0u64 { return -1i32 }
+    return EngineHost.fit(fp, ctx, top, bottom)
+}
