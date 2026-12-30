@@ -1,17 +1,15 @@
 name: Release
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
     inputs:
       bump:
-        description: Force a version bump instead of reading commits
+        description: Version bump strategy (0.0.x auto bumps patch for releasable changes)
         type: choice
-        options: [auto, patch, minor, major]
-        default: auto
+        options: [auto-0.0.x, patch, minor, major]
+        default: auto-0.0.x
       dry_run:
-        description: Print the version without tagging
+        description: Compute version and build ZIP without tagging or publishing
         type: boolean
         default: false
 
@@ -22,9 +20,18 @@ concurrency:
   group: release
   cancel-in-progress: false
 
+env:
+  BLOOD_VERSION: "0.0.26"
+
 jobs:
-  release:
+  prepare:
+    name: prepare
     runs-on: ubuntu-latest
+    outputs:
+      skip: ${{ steps.ver.outputs.skip }}
+      version: ${{ steps.ver.outputs.version }}
+      base: ${{ steps.ver.outputs.base }}
+      bump: ${{ steps.ver.outputs.bump }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -33,13 +40,17 @@ jobs:
       - name: Compute version
         id: ver
         env:
-          FORCE_BUMP: ${{ github.event.inputs.bump || 'auto' }}
+          FORCE_BUMP: ${{ github.event.inputs.bump || 'auto-0.0.x' }}
         run: |
           set -euo pipefail
           last=$(git tag --list 'v*' --sort=-v:refname | head -n1)
           base=${last:-v0.0.0}
           echo "last tag: ${base}"
-          subjects=$(git log --format=%s "${base}..HEAD" || true)
+          if [ -n "$last" ]; then
+            subjects=$(git log --format=%s "${base}..HEAD" || true)
+          else
+            subjects=$(git log --format=%s HEAD || true)
+          fi
           echo "$subjects"
           bump=none
           if printf '%s\n' "$subjects" | grep -Eq '^[a-z]+(\([^)]+\))?!:|BREAKING CHANGE:'; then
@@ -49,13 +60,17 @@ jobs:
           elif printf '%s\n' "$subjects" | grep -Eq '^(fix|perf|revert)(\(|:)'; then
             bump=patch
           fi
-          if [ "$FORCE_BUMP" != "auto" ]; then bump=$FORCE_BUMP; fi
+          IFS=. read -r major minor patch <<< "${base#v}"
+          # 0.0.x policy: every releasable change bumps only the patch digit.
+          if [ "$major" = "0" ] && [ "$minor" = "0" ] && [ "$bump" != "none" ]; then
+            bump=patch
+          fi
+          if [ "$FORCE_BUMP" != "auto-0.0.x" ]; then bump=$FORCE_BUMP; fi
           if [ "$bump" = "none" ]; then
             echo "skip=true" >> "$GITHUB_OUTPUT"
             echo "No releasable commit since ${base}"
             exit 0
           fi
-          IFS=. read -r major minor patch <<< "${base#v}"
           case "$bump" in
             major) major=$((major+1)); minor=0; patch=0 ;;
             minor) minor=$((minor+1)); patch=0 ;;
@@ -67,20 +82,85 @@ jobs:
           echo "skip=false" >> "$GITHUB_OUTPUT"
           echo "next: v${major}.${minor}.${patch} ($bump)"
 
-      - name: Create tag and release
-        if: steps.ver.outputs.skip == 'false'
+      - name: Create draft tag and release
+        if: steps.ver.outputs.skip == 'false' && github.event.inputs.dry_run != 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           VERSION: ${{ steps.ver.outputs.version }}
-          DRY_RUN: ${{ github.event.inputs.dry_run || 'false' }}
         run: |
           set -euo pipefail
           notes=$(git log --format='- %s (%h)' "${{ steps.ver.outputs.base }}..HEAD")
-          if [ "$DRY_RUN" = "true" ]; then
-            echo "DRY RUN: would tag $VERSION"
-            echo "$notes"
-            exit 0
-          fi
           git tag -a "$VERSION" -m "Release $VERSION"
           git push origin "$VERSION"
-          gh release create "$VERSION" --title "$VERSION" --notes "$notes"
+          printf '%s\n' "$notes" > release-notes.md
+          gh release create "$VERSION" --title "$VERSION" --notes-file release-notes.md --draft
+
+      - name: Dry run summary
+        if: steps.ver.outputs.skip == 'false' && github.event.inputs.dry_run == 'true'
+        env:
+          VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          echo "DRY RUN: would tag $VERSION"
+          git log --format='- %s (%h)' "${{ steps.ver.outputs.base }}..HEAD"
+
+  windows-package:
+    name: windows-package
+    needs: prepare
+    if: needs.prepare.outputs.skip != 'true'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: acifani/setup-blood@ad1446db69e23a2badbdf54ec6f10f6fbffbdf04
+        with:
+          blood-version: ${{ env.BLOOD_VERSION }}
+          cache: true
+
+      - name: blood pkg fetch
+        run: blood pkg fetch
+
+      - name: Build app
+        run: blood build packages/app -o lit-browser.exe --release
+
+      - name: Package portable ZIP and checksums
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $name = "lit-browser-$env:VERSION-windows-x64"
+          $dist = Join-Path $env:RUNNER_TEMP $name
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          Copy-Item lit-browser.exe $dist
+          Copy-Item LICENSE $dist
+          Copy-Item THIRD_PARTY_NOTICES.md $dist
+          $zip = Join-Path $env:RUNNER_TEMP "$name.zip"
+          Compress-Archive -Path (Join-Path $dist '*') -DestinationPath $zip -Force
+          $sums = Join-Path $env:RUNNER_TEMP "SHA256SUMS.txt"
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $zip).Hash.ToLower()
+          "$hash *$name.zip" | Out-File -Encoding ascii $sums
+          New-Item -ItemType Directory -Force -Path artifact | Out-Null
+          Copy-Item $zip artifact
+          Copy-Item $sums artifact
+          Get-ChildItem artifact
+          Get-Content $sums
+
+      - name: Upload release assets
+        if: github.event.inputs.dry_run != 'true'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          gh release upload $env:VERSION "artifact/lit-browser-$env:VERSION-windows-x64.zip" artifact/SHA256SUMS.txt --clobber
+
+  publish:
+    name: publish
+    needs: [prepare, windows-package]
+    if: needs.prepare.outputs.skip != 'true' && github.event.inputs.dry_run != 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Publish draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: gh release edit "$VERSION" --draft=false --repo "$GITHUB_REPOSITORY"
