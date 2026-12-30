@@ -5,7 +5,7 @@ GitHub-side protections that are (or are not yet) active.
 
 ## PR checks (`.github/workflows/ci.yml`)
 
-These six job names are the required status checks for branch protection once
+These seven job names are the required status checks for branch protection once
 protection is applied (tracked in #12). Until then they still run on every PR
 and must be green before merge.
 
@@ -14,7 +14,8 @@ and must be green before merge.
 | `ancestry-guard` | ubuntu-latest | On push: `github.event.before` must be an ancestor of `github.event.after`. All-zeros `before` and rewritten history fail. | `.github/workflows/ci.yml` |
 | `d001-ban` | ubuntu-latest | D-001: Blood only. Fails on `.c .cc .cpp .h .hpp .rs .js .ts .py .html .dll` etc. outside `tools/`, `docs/`, `.github/`. Under `packages/engine/` only `.blood` files are allowed (PR #36 / #22). | `tools/ci/d001_ban.py` |
 | `forbidden-chats-assets` | ubuntu-latest | No private chat exports (`INDEX.md`, `.sync_state.json`, `sessions/`, `shots/`, `thumbnails/`), no images/video/audio/archives/binaries, and files over 512 KB outside `tools/`, `docs/`, `.github/` and the pinned `HARDCODED_ALLOW` entry (PR #37 / #23). | `tools/ci/forbidden_assets.py` |
-| `pr-hygiene` | ubuntu-latest | Conventional Commits title (`feat`, `fix`, `perf`, `docs`, `refactor`, `test`, `build`, `ci`, `chore`, `revert`), 72 chars max, body references an issue (`Closes #12`). | `tools/ci/pr_hygiene.py` |
+| `pr-hygiene` | ubuntu-latest | Conventional Commits title (`feat`, `fix`, `perf`, `docs`, `refactor`, `test`, `build`, `ci`, `chore`, `revert`), 72 chars max, body references an issue (`Closes #12`). Also runs the `pr-intake` validator self-tests. | `tools/ci/pr_hygiene.py` |
+| `pr-intake` | ubuntu-latest | PR intake (brain decision Q10, #43): body closes an open same-repo issue (`Closes/Fixes/Resolves #N`), exactly one `area:*` label, and a milestone. Validator always runs from the base revision. Failed same-repo PRs are auto-drafted and get a sticky comment; draft status is reported but never a gate. | `tools/ci/pr_intake.py` |
 | `blood-check` | windows-latest | `blood pkg fetch` + `blood check` (typecheck & ownership) on the pinned toolchain. | `.github/workflows/ci.yml` |
 | `blood-test` | windows-latest | `blood pkg fetch` + `blood test` on the pinned toolchain. | `.github/workflows/ci.yml` |
 
@@ -27,6 +28,9 @@ Run the same gates locally before opening a PR:
 python tools/ci/d001_ban.py $(git diff --name-only origin/main...HEAD)
 python tools/ci/forbidden_assets.py $(git diff --name-only origin/main...HEAD)
 PR_TITLE="..." PR_BODY="Closes #N" python tools/ci/pr_hygiene.py
+python tools/ci/test_pr_intake.py
+GITHUB_REPOSITORY=engrtarun/LitBrowser PR_BODY="Closes #N" PR_LABELS="area:ci" \
+  PR_MILESTONE="M1" PR_DRAFT=false python tools/ci/pr_intake.py
 blood pkg fetch && blood check && blood test
 ```
 
@@ -34,7 +38,7 @@ blood pkg fetch && blood check && blood test
 
 - Branch protection for `main` and `source-of-truth`: **not yet enabled**
   (`GET /branches/main/protection` returns 404 as of 2026-12-31). Issue #12
-  applies rulesets with the six job names above as required checks and no
+  applies rulesets with the seven job names above as required checks and no
   bypass. Do not claim protection exists until the API returns it.
 - Merges are done manually by the repo owner after checks review. Agents must
   not push directly to `main` or `source-of-truth` and must not merge red PRs.
