@@ -7,6 +7,7 @@ body:
     attributes:
       value: |
         Read `docs/SOURCE_OF_TRUTH.md` and `AGENTS.md` first. Blood only (D-001).
+        Labels picked here are applied automatically by `.github/workflows/issue-labels.yml`.
   - type: textarea
     id: summary
     attributes:
@@ -36,7 +37,11 @@ body:
         - area:engine
         - area:browser-core
         - area:mcp
-        - type:ci
+        - area:ci
+        - area:docs
+        - area:release
+        - area:security
+        - area:blood
     validations:
       required: true
   - type: dropdown

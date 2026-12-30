@@ -78,6 +78,14 @@ blood pkg fetch && blood check && blood test
 - Boundaries: no direct push to `main`, no fork code execution, no merge
   unless the comment says `merge` and all required checks pass.
 
+## Issue labels (`.github/workflows/issue-labels.yml`)
+
+- Trigger: `issues` `opened` / `edited`.
+- Every issue form asks for `type:*`, `area:*`, `priority:*`; the workflow
+  applies the selected labels automatically so no issue stays unlabeled.
+- Rule: never create or leave an issue without at least one `type:*`, one
+  `area:*`, one `priority:*` label and a milestone.
+
 ## Rules that no agent may override
 
 - No direct push to `main` or `source-of-truth`.
