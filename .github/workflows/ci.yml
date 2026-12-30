@@ -48,7 +48,7 @@ jobs:
           fi
       - name: Pull request build
         if: github.event_name != 'push'
-        run: echo "PR: linear history and strict up-to-date are enforced by branch protection"
+        run: echo "PR build - linear history and strict up-to-date come from branch protection"
 
   d001-ban:
     name: d001-ban
@@ -94,6 +94,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Workflow YAML parses
+        run: python3 -c "import glob,yaml,sys; [yaml.safe_load(open(f)) for f in sorted(glob.glob('.github/workflows/*.yml'))]"
       - name: Title and issue link
         if: github.event_name == 'pull_request'
         env:
