@@ -21,3 +21,14 @@ Every agent must read `docs/SOURCE_OF_TRUTH.md` before touching this project.
 - **Pausing a running session:** this file is only read at session start, so a live session will not see a notice added later. The in-band signal is an issue or PR comment that mentions the session. Before enabling `enforce_admins` on `main`, every agent session working in this repo must be paused by its owner.
 - **One decision maker:** architecture and policy decisions go to the DeepSeek brain chat; agents execute only. Never record a decision in `docs/DECISIONS.md` that the brain has not confirmed.
 - **Chats are not code:** exports stay in `C:\Users\pocot\Downloads\lit browser chats` and are never committed (`tools/ci/forbidden_assets.py` enforces this).
+
+## Multi-agent workflow (concurrent sessions)
+
+- Read `docs/SOURCE_OF_TRUTH.md` and `docs/ci-gates.md` before any change.
+- Check live GitHub state (`gh issue list`, `gh pr list`, `gh api`) before acting; GitHub API state wins over any chat claim.
+- Issue first: reuse an existing issue or open one with `type:*`, `area:*`, `priority:*`, `status:*` labels. Claim it (`status:in-progress`, remove `status:needs-triage`) before editing.
+- One issue = one branch = one PR. Work in an isolated `git worktree` under `%TEMP%` (`git worktree add "$env:TEMP\lit-wt-<name>" -b <branch> origin/main`); never edit, reset, switch branches, or commit in the shared checkout.
+- Never push directly to `main` or `source-of-truth`. PR title: Conventional Commit type (`feat`, `fix`, `perf`, `docs`, `refactor`, `test`, `build`, `ci`, `chore`, `revert`), 72 chars max, body contains `Closes #N`. Do not bypass failing checks or self-merge with red/missing required checks.
+- Under `packages/engine/` allow only pure-Blood `.blood` files and `package.blood` manifests; `d001-ban` rejects everything else there.
+- Never commit binaries, archives, screenshots, chat exports, or files over 512 KB outside allowed tool/doc prefixes; `forbidden-chats-assets` enforces it.
+- Never claim a fix without a local run (`python tools/ci/*.py`, `blood check`, `blood test`) and a fresh API/CI re-read.
