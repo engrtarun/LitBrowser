@@ -1,0 +1,45 @@
+name: Issue labels
+
+on:
+  issues:
+    types: [opened, edited]
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  label:
+    name: Apply labels selected in issue form
+    runs-on: ubuntu-latest
+    steps:
+      - name: Read label selections from issue form
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_BODY: ${{ github.event.issue.body }}
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          selected="$(printf '%s\n' "$ISSUE_BODY" | grep -oE '^(type|area|priority):[a-z0-9-]+$' | sort -u || true)"
+          if [ -z "$selected" ]; then
+            echo "No label selection found in the issue form."
+            exit 0
+          fi
+
+          existing="$(gh issue view "$ISSUE_NUMBER" --json labels --jq '.labels[].name')"
+          missing=""
+          while IFS= read -r label; do
+            if ! printf '%s\n' "$existing" | grep -qxF "$label"; then
+              missing="${missing:+$missing,}$label"
+            fi
+          done <<< "$selected"
+
+          if [ -n "$missing" ]; then
+            gh issue edit "$ISSUE_NUMBER" --add-label "$missing"
+            echo "Added labels: $missing"
+          else
+            echo "All selected labels already applied."
+          fi
