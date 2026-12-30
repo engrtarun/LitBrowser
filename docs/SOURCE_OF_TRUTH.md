@@ -1,6 +1,13 @@
 # LIT Browser — local source of truth
 
-Status as of 2026-12-30 23:57 IST.
+Status as of 2026-12-31 03:30 IST.
+
+## Current state (2026-12-31)
+
+- Latest release: v0.2.0 (Windows zip + SHA256SUMS) via the manual Release workflow.
+- Pure-Blood WebView2 engine spike renders a live YouTube homepage in a Blood-owned window (controller AddRef fix). See `docs/ENGINE.md`; research code lives on `research/blood-webview2-poc` (PR #55).
+- App shell still shows a placeholder page card until the engine is wired into `packages/app`.
+- The agent snapshot below is historical.
 
 ## Canonical location
 
