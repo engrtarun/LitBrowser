@@ -4,7 +4,8 @@ D-001: LIT Browser product runtime is Blood only. No C/C++/Rust/JS/Node/Python
 shims, DLLs, sidecars, or HTML chrome in the shipped product.
 
 Allowed by path prefix: tools/, docs/, .github/. The C++ engine under
-packages/engine is legacy and is deleted as of D-001.
+packages/engine is legacy and is deleted as of D-001; the new engine there is
+pure Blood (.blood files only).
 """
 from __future__ import annotations
 
@@ -23,9 +24,11 @@ ROOT = Path(__file__).resolve().parents[2]
 def is_forbidden(rel: str) -> bool:
     if rel.startswith(ALLOWED_PREFIXES):
         return False
+    suffix = Path(rel).suffix.lower()
     if rel.startswith("packages/engine/"):
-        return True
-    return Path(rel).suffix.lower() in FORBIDDEN_EXTS
+        # Pure-Blood engine package: only .blood sources/manifests allowed here.
+        return suffix != ".blood"
+    return suffix in FORBIDDEN_EXTS
 
 
 def main() -> int:
