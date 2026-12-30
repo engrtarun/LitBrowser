@@ -1,0 +1,18 @@
+Package {
+    name: "spike2host"
+    version: "0.0.1"
+    entry: "spike2host.main"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+        Dep { name: "ui.tokens", source: .Blood }
+    ]
+    ffi: Ffi { symbols: [
+        "LoadLibraryA", "GetProcAddress", "blood_win_hwnd_for_host",
+        "PeekMessageW", "TranslateMessage", "DispatchMessageW", "Sleep", "VirtualAlloc", "@indirect"
+    ] }
+}
+
+
+
+

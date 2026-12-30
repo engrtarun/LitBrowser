@@ -1,0 +1,226 @@
+namespace litengine
+
+extern service K32 {
+    fn LoadLibraryA(name: std.ffi.CStr) -> u64 = "LoadLibraryA"
+    fn GetModuleHandleA(name: std.ffi.CStr) -> u64 = "GetModuleHandleA"
+    fn GetProcAddress(m: u64, name: std.ffi.CStr) -> u64 = "GetProcAddress"
+    fn VirtualAlloc(addr: u64, size: u64, typ: u32, prot: u32) -> u64 = "VirtualAlloc"
+}
+
+extern service Com {
+    @indirect fn create_env(fn_ptr: u64, browser: u64, user_data: u64, opts: u64, handler: u64) -> i32
+    @indirect fn create_ctrl(fn_ptr: u64, this: u64, hwnd: u64, handler: u64) -> i32
+    @indirect fn put_is_visible(fn_ptr: u64, this: u64, visible: i32) -> i32
+    @indirect fn put_bounds(fn_ptr: u64, this: u64, rect: u64) -> i32
+    @indirect fn get_core(fn_ptr: u64, this: u64, out_ptr: u64) -> i32
+    @indirect fn navigate(fn_ptr: u64, this: u64, uri: u64) -> i32
+}
+
+fn rd64(a: u64) -> u64 needs { std.Unsafe } {
+    return std.ffi.Ptr<u64>.from_raw(a).read()
+}
+fn wr64(a: u64, v: u64) needs { std.Unsafe } {
+    std.ffi.MutPtr<u64>.from_raw(a).write(v)
+}
+fn rd32(a: u64) -> u32 needs { std.Unsafe } {
+    return std.ffi.Ptr<u32>.from_raw(a).read()
+}
+fn wr32(a: u64, v: u32) needs { std.Unsafe } {
+    std.ffi.MutPtr<u32>.from_raw(a).write(v)
+}
+fn rd8(a: u64) -> u8 needs { std.Unsafe } {
+    return std.ffi.Ptr<u8>.from_raw(a).read()
+}
+fn wr16(a: u64, v: u16) needs { std.Unsafe } {
+    std.ffi.MutPtr<u16>.from_raw(a).write(v)
+}
+
+fn widen_ascii(dst: u64, src: std.ffi.CStr) needs { std.Unsafe } {
+    let p = std.ffi.CStr.as_ptr(src)
+    let i: u64 = 0u64
+    while i < 512u64 {
+        let b = rd8(p + i)
+        wr16(dst + i * 2u64, b.to_u16())
+        if b == 0u8 { break }
+        i = i + 1u64
+    }
+}
+
+fn state_of(this: u64) -> u64 needs { std.Unsafe } {
+    return rd64(this + 16u64)
+}
+
+@export("lit_cb_qi") pub fn lit_cb_qi(this: u64, riid: u64, ppv: u64) -> i32 {
+    provide { std.Unsafe } {
+        if ppv != 0u64 {
+            wr64(ppv, this)
+        }
+    }
+    return 0i32
+}
+@export("lit_cb_addref") pub fn lit_cb_addref(this: u64) -> u32 { return 2u32 }
+@export("lit_cb_release") pub fn lit_cb_release(this: u64) -> u32 { return 1u32 }
+
+@export("lit_cb_env_invoke") pub fn lit_cb_env_invoke(this: u64, hr: i32, env: u64) -> i32 {
+    provide { std.Unsafe } {
+        let st = state_of(this)
+        wr32(st + 72u64, hr.to_u32())
+        if hr < 0i32 {
+            wr64(st + 64u64, 3u64)
+            return 0i32
+        }
+        if env == 0u64 {
+            wr64(st + 64u64, 4u64)
+            return 0i32
+        }
+        wr64(st + 16u64, env)
+        wr64(st + 64u64, 5u64)
+        let vt = rd64(env)
+        let create_ctrl_fn = rd64(vt + 24u64)
+        let hwnd = rd64(st)
+        let h = rd64(st + 40u64)
+        let r = provide { Com } {
+            Com.create_ctrl(create_ctrl_fn, env, hwnd, h)
+        }
+        wr32(st + 72u64, r.to_u32())
+        if r < 0i32 { wr64(st + 64u64, 6u64) } else { wr64(st + 64u64, 7u64) }
+    }
+    return 0i32
+}
+
+@export("lit_cb_ctrl_invoke") pub fn lit_cb_ctrl_invoke(this: u64, hr: i32, ctrl: u64) -> i32 {
+    provide { std.Unsafe } {
+        let st = state_of(this)
+        wr32(st + 72u64, hr.to_u32())
+        if hr < 0i32 {
+            wr64(st + 64u64, 8u64)
+            return 0i32
+        }
+        if ctrl == 0u64 {
+            wr64(st + 64u64, 9u64)
+            return 0i32
+        }
+        wr64(st + 24u64, ctrl)
+        let vt = rd64(ctrl)
+        let r1 = provide { Com } {
+            Com.put_is_visible(rd64(vt + 32u64), ctrl, 1i32)
+        }
+        wr32(st + 72u64, r1.to_u32())
+        wr32(st + 128u64, 0u32)
+        wr32(st + 132u64, 0u32)
+        wr32(st + 136u64, 900u32)
+        wr32(st + 140u64, 600u32)
+        let r2 = provide { Com } {
+            Com.put_bounds(rd64(vt + 48u64), ctrl, st + 128u64)
+        }
+        wr32(st + 72u64, r2.to_u32())
+        let r3 = provide { Com } {
+            Com.get_core(rd64(vt + 200u64), ctrl, st + 32u64)
+        }
+        wr32(st + 72u64, r3.to_u32())
+        let wv = rd64(st + 32u64)
+        wr64(st + 64u64, 11u64)
+        if wv != 0u64 {
+            let wvt = rd64(wv)
+            let r4 = provide { Com } {
+                Com.navigate(rd64(wvt + 40u64), wv, st + 512u64)
+            }
+            wr32(st + 72u64, r4.to_u32())
+            if r4 < 0i32 { wr64(st + 64u64, 12u64) } else { wr64(st + 64u64, 13u64) }
+        }
+    }
+    return 0i32
+}
+
+@export("lit_probe_stage") pub fn lit_probe_stage(state: u64) -> u64 {
+    let v: u64 = 0u64
+    provide { std.Unsafe } { v = rd64(state + 64u64) }
+    return v
+}
+@export("lit_probe_hr") pub fn lit_probe_hr(state: u64) -> u32 {
+    let v: u32 = 0u32
+    provide { std.Unsafe } { v = rd32(state + 72u64) }
+    return v
+}
+
+@export("lit_probe_start") pub fn lit_probe_start(hwnd: u64, st: u64) -> u64 {
+    provide { std.Unsafe } { provide { K32 } {
+        if st == 0u64 { return 0u64 }
+        wr64(st, hwnd)
+        wr64(st + 64u64, 1u64)
+        let loader = K32.LoadLibraryA(c"C:\\Users\\pocot\\AppData\\Local\\Temp\\opencode\\spike2\\WebView2Loader.dll")
+        if loader == 0u64 {
+            wr64(st + 64u64, 2u64)
+            return st
+        }
+        dbg(103u64)
+        wr64(st + 48u64, loader)
+        let create_fn = K32.GetProcAddress(loader, c"CreateCoreWebView2EnvironmentWithOptions")
+        dbg(104u64)
+        dbg(create_fn)
+        wr64(st + 8u64, create_fn)
+        wr64(st + 64u64, 2u64)
+        if create_fn == 0u64 {
+            wr64(st + 64u64, 3u64)
+            return st
+        }
+        widen_ascii(st + 256u64, c"https://example.com")
+        widen_ascii(st + 512u64, c"C:\\Users\\pocot\\AppData\\Local\\Temp\\opencode\\spike2\\udata")
+        dbg(105u64)
+        let mod = K32.GetModuleHandleA(c"litengine.dll")
+        dbg(mod)
+        let qi = K32.GetProcAddress(mod, c"lit_cb_qi")
+        let addref = K32.GetProcAddress(mod, c"lit_cb_addref")
+        let rel = K32.GetProcAddress(mod, c"lit_cb_release")
+        let inv_env = K32.GetProcAddress(mod, c"lit_cb_env_invoke")
+        let inv_ctrl = K32.GetProcAddress(mod, c"lit_cb_ctrl_invoke")
+        dbg(106u64)
+        dbg(qi)
+        dbg(addref)
+        dbg(inv_env)
+        dbg(inv_ctrl)
+        if qi == 0u64 { return st }
+        if addref == 0u64 { return st }
+        if rel == 0u64 { return st }
+        if inv_env == 0u64 { return st }
+        if inv_ctrl == 0u64 { return st }
+        let vte = K32.VirtualAlloc(0u64, 4096u64, 0x3000u32, 0x04u32)
+        let vtc = K32.VirtualAlloc(0u64, 4096u64, 0x3000u32, 0x04u32)
+        let obj_e = K32.VirtualAlloc(0u64, 4096u64, 0x3000u32, 0x04u32)
+        let obj_c = K32.VirtualAlloc(0u64, 4096u64, 0x3000u32, 0x04u32)
+        wr64(vte + 0u64, qi)
+        wr64(vte + 8u64, addref)
+        wr64(vte + 16u64, rel)
+        wr64(vte + 24u64, inv_env)
+        wr64(vtc + 0u64, qi)
+        wr64(vtc + 8u64, addref)
+        wr64(vtc + 16u64, rel)
+        wr64(vtc + 24u64, inv_ctrl)
+        wr64(obj_e, vte)
+        wr64(obj_e + 16u64, st)
+        wr64(obj_c, vtc)
+        wr64(obj_c + 16u64, st)
+        wr64(st + 40u64, obj_c)
+        wr64(st + 64u64, 4u64)
+        dbg(107u64)
+        let r = provide { Com } {
+            Com.create_env(create_fn, 0u64, st + 512u64, 0u64, obj_e)
+        }
+        dbg(108u64)
+        dbg(r)
+        wr32(st + 72u64, r.to_u32())
+        if r < 0i32 { wr64(st + 64u64, 5u64) } else { wr64(st + 64u64, 6u64) }
+        dbg(st)
+        dbg(rd64(st + 64u64))
+        dbg(rd64(st + 40u64))
+    } }
+    return st
+}
+
+
+
+
+@export("lit_probe_const") pub fn lit_probe_const() -> u64 {
+    return 1234605616436508552u64
+}
+

@@ -1,0 +1,80 @@
+namespace spike2host
+
+extern service K32 {
+    fn LoadLibraryA(name: std.ffi.CStr) -> u64 = "LoadLibraryA"
+    fn GetProcAddress(m: u64, name: std.ffi.CStr) -> u64 = "GetProcAddress"
+    fn Sleep(ms: u32) = "Sleep"
+    fn VirtualAlloc(addr: u64, size: u64, typ: u32, prot: u32) -> u64 = "VirtualAlloc"
+    fn PeekMessageW(msg: u64, hwnd: u64, mn: u32, mx: u32, rm: u32) -> i32 = "PeekMessageW"
+    fn TranslateMessage(msg: u64) -> i32 = "TranslateMessage"
+    fn DispatchMessageW(msg: u64) -> u64 = "DispatchMessageW"
+}
+
+extern service Host {
+    fn blood_win_hwnd_for_host(host: u64) -> u64 = "blood_win_hwnd_for_host"
+}
+
+extern service Eng {
+    @indirect fn start(fp: u64, hwnd: u64, st: u64) -> u64
+    @indirect fn stage(fp: u64, st: u64) -> u64
+    @indirect fn hr(fp: u64, st: u64) -> u32
+    @indirect fn cst(fp: u64) -> u64
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost } {
+        let sh = ui.Window.open(900.0, 600.0, "LIT probe", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+        if !sh.is_open() {
+            dbg(999u64)
+            return 2u8
+        }
+        provide { std.Unsafe } { provide { K32, Host, Eng } {
+            let hh = sh.host_handle()
+            let hwnd = Host.blood_win_hwnd_for_host(hh)
+            dbg(hh)
+            dbg(hwnd)
+            let lib = K32.LoadLibraryA(c"C:\\Users\\pocot\\AppData\\Local\\Temp\\opencode\\spike2\\litengine.dll")
+            dbg(lib)
+            if lib == 0u64 { return 1u8 }
+            let pconst = K32.GetProcAddress(lib, c"lit_probe_const")
+            dbg(Eng.cst(pconst))
+            let pstart = K32.GetProcAddress(lib, c"lit_probe_start")
+            dbg(pstart)
+            let pstage0 = K32.GetProcAddress(lib, c"lit_probe_stage")
+            dbg(pstage0)
+            let pstage = K32.GetProcAddress(lib, c"lit_probe_stage")
+            let phr = K32.GetProcAddress(lib, c"lit_probe_hr")
+            let st = K32.VirtualAlloc(0u64, 4096u64, 0x3000u32, 0x04u32)
+            let _ = Eng.start(pstart, hwnd, st)
+            dbg(st)
+            let cell = K32.VirtualAlloc(0u64, 4096u64, 0x3000u32, 0x04u32)
+            std.ffi.MutPtr<u64>.from_raw(cell).write(0x1234u64)
+            dbg(std.ffi.Ptr<u64>.from_raw(cell).read())
+            dbg(cell)
+            let msg = K32.VirtualAlloc(0u64, 4096u64, 0x3000u32, 0x04u32)
+            let t0 = std.perf.now_ns()
+            while std.perf.now_ns() - t0 < 10_000_000_000u64 {
+                while K32.PeekMessageW(msg, 0u64, 0u32, 0u32, 1u32) != 0i32 {
+                    let _ = K32.TranslateMessage(msg)
+                    let _ = K32.DispatchMessageW(msg)
+                }
+                let raw = std.ffi.Ptr<u64>.from_raw(st + 64u64).read()
+                dbg(raw)
+                let s = Eng.stage(pstage, st)
+                dbg(s)
+                dbg(Eng.hr(phr, st))
+                K32.Sleep(500u32)
+            }
+            dbg(Eng.stage(pstage, st))
+            dbg(Eng.hr(phr, st))
+        } }
+    }
+    return 0u8
+}
+
+
+
+
+
+
+
