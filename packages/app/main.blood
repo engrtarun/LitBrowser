@@ -4,7 +4,11 @@ enum Msg {
     Changed(str)
     Go
     NewTab
-    CloseSelected
+    CloseTab(u64)
+    SelectTab(u64)
+    Back
+    Forward
+    Reload
     SleepIdle
     WakeSelected
     PinSelected
@@ -21,35 +25,83 @@ fn now_secs() -> u64 {
 }
 
 fn draw(s: AppState, mut v: ui.View<Msg>) {
-    let t = ui.Theme.dark()
-    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(14.0) })
-    let bar = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(8.0), radius: 8.0, border: .Some(t.border) })
-    let title_style = v.style(ui.Style { color: .Some(t.accent) })
-    let muted = v.style(ui.Style { color: .Some(t.muted) })
-    v.col("root", ui.Box { h: .Fill, gap: 10.0, style: root }) { mut v =>
-        v.text("brand", "LIT Browser  //  fast. private. agent-ready.", title_style)
-        v.row("toolbar", ui.Box { gap: 8.0, style: bar }) { mut v =>
-            v.field("address", "Address or search", s.address, ui.FieldSpec {}, |move text| Msg.Changed(text))
-            v.button("go", "Go", Msg.Go)
-            v.button("new", "New Tab", Msg.NewTab)
-            v.button("close", "Close", Msg.CloseSelected)
-            v.button("sleep", "Sleep idle", Msg.SleepIdle)
-            v.button("wake", "Wake", Msg.WakeSelected)
-        }
-        v.text("status", s.status, muted)
-        v.col("tabs", ui.Box { h: .Fill, gap: 6.0, style: bar }) { mut v =>
-            v.text("tabs_head", "TABS", muted)
+    // Firefox-like dark chrome palette.
+    let c_bg = ui.Color.from_rgb(0x1C1B22, 1.0)
+    let c_chrome = ui.Color.from_rgb(0x2B2A33, 1.0)
+    let c_surface = ui.Color.from_rgb(0x42414D, 1.0)
+    let c_border = ui.Color.from_rgb(0x52525E, 1.0)
+    let c_text = ui.Color.from_rgb(0xFBFBFE, 1.0)
+    let c_muted = ui.Color.from_rgb(0xBFBFC9, 1.0)
+    let c_accent = ui.Color.from_rgb(0x0060DF, 1.0)
+    let c_accent_hover = ui.Color.from_rgb(0x0250BB, 1.0)
+    let c_link = ui.Color.from_rgb(0x8CB4FF, 1.0)
+
+    let f_small = ui.Font.sized(11.0, 0u8)
+    let f_body = ui.Font.sized(13.0, 0u8)
+    let f_head = ui.Font.sized(26.0, 1u8)
+
+    let root_s = v.style(ui.Style { bg: .Some(c_bg) })
+    let strip_s = v.style(ui.Style { bg: .Some(c_chrome), pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 0.0 } })
+    let tab_active_s = v.style(ui.Style { bg: .Some(c_chrome), color: .Some(c_text), font: f_body, radius: 8.0, pad: ui.Insets.xy(12.0, 7.0), border_w: 1.0, border: .Some(c_border) })
+    let tab_idle_s = v.style(ui.Style { bg: .None, hover_bg: .Some(c_surface), color: .Some(c_muted), hover_color: .Some(c_text), font: f_body, radius: 8.0, pad: ui.Insets.xy(12.0, 7.0) })
+    let icon_s = v.style(ui.Style { bg: .Some(c_chrome), hover_bg: .Some(c_surface), color: .Some(c_text), hover_color: .Some(c_text), font: f_body, radius: 8.0, pad: ui.Insets.xy(10.0, 6.0) })
+    let nav_s = v.style(ui.Style { bg: .Some(c_bg), pad: ui.Insets { left: 8.0, top: 8.0, right: 8.0, bottom: 8.0 } })
+    let addr_wrap_s = v.style(ui.Style { bg: .Some(c_chrome), border: .Some(c_border), border_w: 1.0, radius: 18.0, pad: ui.Insets.xy(12.0, 2.0) })
+    let go_s = v.style(ui.Style { bg: .Some(c_accent), hover_bg: .Some(c_accent_hover), color: .Some(c_text), font: f_body, radius: 8.0, pad: ui.Insets.xy(14.0, 6.0) })
+    let stage_s = v.style(ui.Style { bg: .Some(c_bg), pad: ui.Insets.all(24.0) })
+    let card_s = v.style(ui.Style { bg: .Some(c_chrome), border: .Some(c_border), border_w: 1.0, radius: 12.0, pad: ui.Insets.all(24.0) })
+    let head_s = v.style(ui.Style { color: .Some(c_text), font: f_head })
+    let body_s = v.style(ui.Style { color: .Some(c_muted), font: f_body })
+    let link_s = v.style(ui.Style { color: .Some(c_link), font: f_body })
+    let status_s = v.style(ui.Style { color: .Some(c_muted), font: f_small })
+    let statusbar_s = v.style(ui.Style { bg: .Some(c_chrome), pad: ui.Insets { left: 12.0, top: 4.0, right: 8.0, bottom: 4.0 } })
+
+    v.col("root", ui.Box { h: .Fill, w: .Fill, gap: 0.0, style: root_s }) { mut v =>
+        // Tab strip: tabs, close buttons, new-tab plus.
+        v.row("tabstrip", ui.Box { h: .Hug, w: .Fill, gap: 4.0, align: .End, style: strip_s }) { mut v =>
             let n = s.tabs.tabs.len()
-            if n == 0 {
-                v.text("empty", "No tabs yet. Type a URL and press Go.", muted)
-            }
             for i in 0..n {
                 let tab = s.tabs.tabs[i]
-                let marker = if tab.id == s.tabs.selected { ">" } else { " " }
-                let tag = if tab.agent { "[agent]" } else if tab.pinned { "[pinned]" } else { "" }
-                let line = "${marker} #${tab.id} ${tag} ${tab.title}  -  ${tab.state.label()}"
-                v.text("tab_${tab.id}", line, ui.StyleId.none())
+                let ts = if tab.id == s.tabs.selected { tab_active_s } else { tab_idle_s }
+                let marker = if tab.agent { "◈ " } else if tab.pinned { "• " } else { "" }
+                let label = "${marker}${tab.title}"
+                v.button_box("tab_${tab.id}", label, ui.Sizing.hug(), ui.Sizing.fixed(32.0), ts, Msg.SelectTab(tab.id))
+                v.button_box("tabx_${tab.id}", "×", ui.Sizing.hug(), ui.Sizing.fixed(26.0), icon_s, Msg.CloseTab(tab.id))
             }
+            v.button_box("newtab", "+", ui.Sizing.hug(), ui.Sizing.fixed(32.0), icon_s, Msg.NewTab)
+        }
+        // Navigation toolbar: back / forward / reload, pill address bar, Go.
+        v.row("toolbar", ui.Box { h: .Hug, w: .Fill, gap: 6.0, align: .Center, style: nav_s }) { mut v =>
+            v.button_box("back", "←", ui.Sizing.hug(), ui.Sizing.fixed(32.0), icon_s, Msg.Back)
+            v.button_box("fwd", "→", ui.Sizing.hug(), ui.Sizing.fixed(32.0), icon_s, Msg.Forward)
+            v.button_box("reload", "↻", ui.Sizing.hug(), ui.Sizing.fixed(32.0), icon_s, Msg.Reload)
+            v.row("addrw", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center, style: addr_wrap_s }) { mut v =>
+                v.field("address", "Search or enter address", s.address, ui.FieldSpec {}, |move text| Msg.Changed(text))
+            }
+            v.button_box("go", "Go", ui.Sizing.hug(), ui.Sizing.fixed(32.0), go_s, Msg.Go)
+        }
+        // Content stage (engine view mounts here once engine integration lands).
+        v.col("stage", ui.Box { h: .Fill, w: .Fill, gap: 12.0, style: stage_s }) { mut v =>
+            v.col("card", ui.Box { h: .Hug, w: .Fill, gap: 6.0, style: card_s }) { mut v =>
+                v.text("brand", "LIT Browser", head_s)
+                v.text("tagline", "Fast. Private. Agent-ready.", body_s)
+                if s.tabs.find_index(s.tabs.selected) is .Some(idx) {
+                    let tab = s.tabs.tabs[idx]
+                    v.text("page_title", tab.title, link_s)
+                    v.text("page_url", tab.url, body_s)
+                    v.text("page_meta", "Tab #${tab.id}  ·  ${tab.state.label()}  ·  pinned: ${tab.pinned}  ·  agent: ${tab.agent}", body_s)
+                } else {
+                    v.text("no_tab", "No tab selected. Press + to open one.", body_s)
+                }
+            }
+        }
+        // Bottom status bar.
+        v.row("statusbar", ui.Box { h: .Hug, w: .Fill, gap: 8.0, align: .Center, style: statusbar_s }) { mut v =>
+            v.text("status", s.status, status_s)
+            v.spacer("sb_gap", ui.Sizing.fill(), ui.Sizing.hug())
+            v.button_box("sleep", "Sleep idle", ui.Sizing.hug(), ui.Sizing.fixed(24.0), status_s, Msg.SleepIdle)
+            v.button_box("wake", "Wake", ui.Sizing.hug(), ui.Sizing.fixed(24.0), status_s, Msg.WakeSelected)
+            v.button_box("pin", "Pin", ui.Sizing.hug(), ui.Sizing.fixed(24.0), status_s, Msg.PinSelected)
         }
     }
 }
@@ -72,9 +124,48 @@ fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
             s.address = "https://www.google.com"
             s.status = "New tab #${id}. Type a URL and press Go."
         }
-        Msg.CloseSelected => {
+        Msg.SelectTab(id) => {
+            if s.tabs.activate(id, now_secs()) {
+                if s.tabs.find_index(id) is .Some(idx) {
+                    s.address = s.tabs.tabs[idx].url.clone()
+                }
+                s.status = "Selected tab #${id}."
+            }
+        }
+        Msg.CloseTab(id) => {
+            if s.tabs.close(id) {
+                if s.tabs.find_index(s.tabs.selected) is .Some(idx) {
+                    s.address = s.tabs.tabs[idx].url.clone()
+                }
+                s.status = "Closed tab #${id}."
+            }
+        }
+        Msg.Back => {
             let id = s.tabs.selected
-            if s.tabs.close(id) { s.status = "Closed tab #${id}." }
+            if s.tabs.go_back(id, now_secs()) is .Some(url) {
+                s.address = url.clone()
+                s.status = "Back to ${url}"
+            } else {
+                s.status = "No back history."
+            }
+        }
+        Msg.Forward => {
+            let id = s.tabs.selected
+            if s.tabs.go_forward(id, now_secs()) is .Some(url) {
+                s.address = url.clone()
+                s.status = "Forward to ${url}"
+            } else {
+                s.status = "No forward history."
+            }
+        }
+        Msg.Reload => {
+            if s.tabs.find_index(s.tabs.selected) is .Some(idx) {
+                let url = s.tabs.tabs[idx].url.clone()
+                s.address = url.clone()
+                s.status = "Reloaded ${url}"
+            } else {
+                s.status = "Nothing to reload."
+            }
         }
         Msg.SleepIdle => {
             let ids = s.tabs.soft_sleep_due(now_secs() + browser.SOFT_SLEEP_SECONDS)
@@ -101,9 +192,9 @@ pub fn main() -> u8 {
         address: "https://www.google.com"
         status: "LIT Browser ready. Local session only."
     }
-    let _ = state.tabs.open("Start", "about:start", now_secs())
+    let _ = state.tabs.open("New Tab", "about:start", now_secs())
     provide { ui.WindowHost } {
-        ui.app.run("LIT Browser", 980.0, 640.0, move state, draw, on)
+        ui.app.run("LIT Browser", 1200.0, 800.0, move state, draw, on)
     }
 }
 
