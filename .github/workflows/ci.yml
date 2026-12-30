@@ -2,6 +2,8 @@ name: CI
 
 on:
   pull_request:
+    # Label/milestone edits made right after opening a PR must re-run the gates.
+    types: [opened, synchronize, reopened, labeled, unlabeled, milestoned, demilestoned]
   push:
     branches: [main, source-of-truth]
   workflow_dispatch:
