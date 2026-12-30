@@ -35,6 +35,8 @@ def main() -> int:
             bad.append((rel, "private chat/asset path"))
         elif p.suffix.lower() in FORBIDDEN_EXTS:
             bad.append((rel, f"extension {p.suffix.lower()}"))
+        elif p.is_file() and p.stat().st_size > MAX_BYTES:
+            bad.append((rel, f"{p.stat().st_size} bytes > {MAX_BYTES}"))
     if bad:
         print("forbidden-chats-assets FAIL:")
         for rel, why in bad:
