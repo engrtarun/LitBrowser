@@ -37,6 +37,15 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Require main branch
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [ "$REF" != "refs/heads/main" ]; then
+            echo "FAIL: release must be dispatched from refs/heads/main, got $REF"
+            exit 1
+          fi
+
       - name: Compute version
         id: ver
         env:
