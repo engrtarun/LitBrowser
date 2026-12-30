@@ -1,5 +1,18 @@
 namespace lit
 
+extern service LitEngine {
+    fn lit_engine_start(parent: u64, top_inset: i32) -> i32 = "lit_engine_start"
+    fn lit_engine_navigate(url: [u8]) -> i32 = "lit_engine_navigate"
+    fn lit_engine_set_inset(inset: i32) = "lit_engine_set_inset"
+    fn lit_engine_close() = "lit_engine_close"
+}
+
+extern service UiWin {
+    fn blood_win_hwnd_for_host(host: u64) -> u64 = "blood_win_hwnd_for_host"
+}
+
+const ENGINE_INSET: i32 = 118
+
 enum Msg {
     Changed(str)
     Go
@@ -37,24 +50,10 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
             v.button("wake", "Wake", Msg.WakeSelected)
         }
         v.text("status", s.status, muted)
-        v.col("tabs", ui.Box { h: .Fill, gap: 6.0, style: bar }) { mut v =>
-            v.text("tabs_head", "TABS", muted)
-            let n = s.tabs.tabs.len()
-            if n == 0 {
-                v.text("empty", "No tabs yet. Type a URL and press Go.", muted)
-            }
-            for i in 0..n {
-                let tab = s.tabs.tabs[i]
-                let marker = if tab.id == s.tabs.selected { ">" } else { " " }
-                let tag = if tab.agent { "[agent]" } else if tab.pinned { "[pinned]" } else { "" }
-                let line = "${marker} #${tab.id} ${tag} ${tab.title}  -  ${tab.state.label()}"
-                v.text("tab_${tab.id}", line, ui.StyleId.none())
-            }
-        }
     }
 }
 
-fn on(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+fn on(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { LitEngine } {
     match msg {
         Msg.Changed(text) => { s.address = text; s.status = "Ready to navigate." }
         Msg.Go => {
@@ -65,11 +64,13 @@ fn on(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             } else if s.tabs.navigate(s.tabs.selected, s.address, "", now_secs()) {
                 s.status = "Navigated to ${url}"
             }
+            let _ = LitEngine.lit_engine_navigate(url)
             s.address = url
         }
         Msg.NewTab => {
             let id = s.tabs.open("New Tab", "https://www.google.com", now_secs())
             s.address = "https://www.google.com"
+            let _ = LitEngine.lit_engine_navigate("https://www.google.com")
             s.status = "New tab #${id}. Type a URL and press Go."
         }
         Msg.CloseSelected => {
@@ -93,7 +94,7 @@ fn on(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             }
         }
     }
-    move cmds
+    cmds
 }
 
 pub fn main() -> u8 {
@@ -103,8 +104,29 @@ pub fn main() -> u8 {
         status: "LIT Browser ready. Local session only."
     }
     let _ = state.tabs.open("Start", "about:start", now_secs())
+    let win_w = 1100.0
+    let win_h = 720.0
     provide { ui.WindowHost } {
-        ui.app.run("LIT Browser", 980.0, 640.0, mut state, draw, on)
+        provide { LitEngine, UiWin } {
+            let sh = ui.Window.open(win_w, win_h, "LIT Browser", .Dark, ui.SurfaceMode.Standard {})
+            if !sh.is_open() { return 2u8 }
+            let hwnd = UiWin.blood_win_hwnd_for_host(sh.host_handle())
+            if hwnd == 0u64 {
+                sh.close()
+                return 4u8
+            }
+            let started = LitEngine.lit_engine_start(hwnd, ENGINE_INSET)
+            if started != 0 {
+                sh.close()
+                return 3u8
+            }
+            let _ = LitEngine.lit_engine_navigate(state.address)
+            let scene = ui.Scene.new<Msg>(win_w, win_h)
+            ui.Window.run_with(mut sh, mut scene, mut state, 16u64, draw, on)
+            LitEngine.lit_engine_close()
+            sh.close()
+            return 0u8
+        }
     }
 }
 

@@ -7,4 +7,11 @@ Package {
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
         Dep { name: "ui.app", source: .Blood, allow_ffi: true }
     ]
+    ffi: .Some { value: Ffi {
+        symbols: ["lit_engine_*", "blood_win_hwnd_for_host"]
+        windows: Link {
+            libs: ["lit_engine"]
+            lib_dirs: ["engine"]
+        }
+    } }
 }
