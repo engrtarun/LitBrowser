@@ -12,3 +12,4 @@ Every agent must read `docs/SOURCE_OF_TRUTH.md` before touching this project.
 - **Agent chats:** saved in `C:\Users\pocot\Downloads\lit browser chats` so other local agents can read them. Do not commit chat exports.
 - **Do not confuse folders:** `C:\Users\pocot\Videos\rodmap` is only the current OpenCode launch directory, and `C:\Users\pocot\Downloads\thumbnail idea` belongs to an unrelated video task.
 - **Scope:** work only on LIT Browser unless the user explicitly redirects you.
+- **Blood only (locked 2026-12-31, see `docs/DECISIONS.md`):** the product runtime is Blood only. No C/C++/Rust/JS/Node/Python shims, DLLs, sidecars, or HTML chrome. `packages/engine` C++ is legacy and must be replaced by a pure-Blood WebView2 engine via `std.ffi`. Never record or act on a decision that accepts a C/C++ engine.

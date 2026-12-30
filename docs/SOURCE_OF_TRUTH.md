@@ -29,6 +29,10 @@ There is no `C:\Users\pocot\Videos\LIT-Browser` folder.
 
 No other OpenCode top-level sessions were active in the last 15 minutes; older sessions are idle history.
 
+## Locked decisions
+
+- **D-001 Blood only (2026-12-31 01:15 IST):** product runtime is Blood only. No C/C++/Rust/JS/Node/Python shims, DLLs, sidecars, or HTML chrome. `packages/engine` C++ is legacy and must be replaced by a pure-Blood WebView2 engine via `std.ffi`. See `docs/DECISIONS.md`.
+
 ## What must stay true
 
 1. Local workspace first; commit to `main`, push, then mirror verified research to `source-of-truth`.
