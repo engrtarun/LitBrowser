@@ -58,6 +58,23 @@ blood pkg fetch && blood check && blood test
   version without tagging or publishing (PR #25 / #18).
 - Tags and releases come from the release workflow only, never from a branch.
 
+## LitBrowserJr bot (`.github/workflows/litbrowserjr.yml`)
+
+- App: `LitBrowserJR` (App ID `6472854`), installed on `engrtarun/LitBrowser`
+  only, webhook disabled.
+- Trigger: comment `/litbrowserjr <prompt>` or `/lbjr <prompt>` on an issue, a
+  PR, or a PR review line. Only comments by `engrtarun` run the workflow.
+- Token: `actions/create-github-app-token@v3.5.0` exchanges the App private
+  key for an installation token (contents/issues/pull-requests write; checks,
+  statuses, actions read).
+- Model: `opencode run --standalone --auto --model "$OPENCODE_MODEL"` with
+  `GROQ_API_KEY`. `OPENCODE_MODEL` is a repository variable.
+- Required secrets: `LITBROWSERJR_PRIVATE_KEY`, `GROQ_API_KEY`.
+  Required variables: `LITBROWSERJR_APP_ID`, `LITBROWSERJR_CLIENT_ID`,
+  `OPENCODE_MODEL`.
+- Boundaries: no direct push to `main`, no fork code execution, no merge
+  unless the comment says `merge` and all required checks pass.
+
 ## Rules that no agent may override
 
 - No direct push to `main` or `source-of-truth`.
