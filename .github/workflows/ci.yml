@@ -96,6 +96,8 @@ jobs:
       - uses: actions/checkout@v7
       - name: Workflow YAML parses
         run: python3 -c "import glob,yaml,sys; [yaml.safe_load(open(f)) for f in sorted(glob.glob('.github/workflows/*.yml'))]"
+      - name: Required-check docs drift guard
+        run: python3 tools/ci/check_gate_drift.py
       - name: Title and issue link
         if: github.event_name == 'pull_request'
         env:

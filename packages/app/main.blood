@@ -24,6 +24,12 @@ fn now_secs() -> u64 {
     std.perf.now_ns() / 1_000_000_000
 }
 
+/// Navigation boundary: normalize the address bar text, then only allow safe schemes.
+fn navigation_target(address: str) -> str {
+    let url = browser.normalize_url(address)
+    if browser.is_allowed_url(url) { url } else { "about:blank" }
+}
+
 fn draw(s: AppState, mut v: ui.View<Msg>) {
     // Firefox-like dark chrome palette.
     let c_bg = ui.Color.from_rgb(0x1C1B22, 1.0)
@@ -110,11 +116,11 @@ fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
     match msg {
         Msg.Changed(text) => { s.address = text; s.status = "Ready to navigate." }
         Msg.Go => {
-            let url = browser.normalize_url(s.address)
+            let url = navigation_target(s.address)
             if s.tabs.tabs.len() == 0 || s.tabs.selected == 0 {
                 let id = s.tabs.open(url.clone(), url.clone(), now_secs())
                 s.status = "Opened tab #${id}: ${url}"
-            } else if s.tabs.navigate(s.tabs.selected, s.address, "", now_secs()) {
+            } else if s.tabs.navigate(s.tabs.selected, url.clone(), "", now_secs()) {
                 s.status = "Navigated to ${url}"
             }
             s.address = url
@@ -205,4 +211,38 @@ test "address bar state machine" {
     let id = s.tabs.open("Example", "https://example.com", 1)
     assert id == 1
     assert s.tabs.selected == 1
+}
+
+test "navigation boundary blocks unsafe schemes" {
+    assert navigation_target("example.com") == "https://example.com"
+    assert navigation_target("   ") == "https://www.google.com/search?q="
+    assert navigation_target("file:///C:/Windows/win.ini") == "https://www.google.com/search?q=file:///C:/Windows/win.ini"
+    assert navigation_target("javascript:alert(1)") == "https://www.google.com/search?q=javascript:alert(1)"
+    assert navigation_target("ftp://example.com/x") == "https://www.google.com/search?q=ftp://example.com/x"
+    assert navigation_target("data:text/html,hi") == "https://www.google.com/search?q=data:text/html,hi"
+    assert browser.is_allowed_url("data:text/html,hi") == false
+}
+
+test "navigate updates selected tab only" {
+    let s = AppState { tabs: browser.BrowserState.new(), address: "", status: "" }
+    let a = s.tabs.open("A", "https://a.example", 1)
+    let b = s.tabs.open("B", "https://b.example", 2)
+    assert s.tabs.selected == b
+    assert s.tabs.activate(a, 3)
+    assert s.tabs.navigate(s.tabs.selected, navigation_target("c.example"), "", 4)
+    assert s.tabs.tabs[0].url == "https://c.example"
+    assert s.tabs.tabs[1].url == "https://b.example"
+}
+
+test "tab lifecycle and history stay per tab" {
+    let s = AppState { tabs: browser.BrowserState.new(), address: "", status: "" }
+    let a = s.tabs.open("A", "https://a.example", 1)
+    let b = s.tabs.open("B", "https://b.example", 2)
+    assert s.tabs.navigate(a, navigation_target("a.example/2"), "", 3)
+    assert s.tabs.go_back(a, 4) == .Some("https://a.example")
+    assert s.tabs.go_forward(a, 5) == .Some("https://a.example/2")
+    assert s.tabs.set_protection(a, true, false, false, false)
+    assert s.tabs.tabs[0].pinned
+    assert s.tabs.close(b)
+    assert s.tabs.selected == a
 }

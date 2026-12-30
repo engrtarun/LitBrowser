@@ -21,6 +21,23 @@ test "normalize_url handles urls, hosts and searches" {
     assert normalize_url("about:blank") == "about:blank"
 }
 
+test "navigation boundary blocks unsafe schemes" {
+    assert is_allowed_url("https://example.com")
+    assert is_allowed_url("http://localhost:8080")
+    assert is_allowed_url("about:blank")
+    assert is_allowed_url("about:start")
+    assert !is_allowed_url("file:///etc/passwd")
+    assert !is_allowed_url("javascript:alert(1)")
+    assert !is_allowed_url("data:text/html,hi")
+    assert !is_allowed_url("ftp://example.com/x")
+    assert normalize_url("file:///etc/passwd") == "https://www.google.com/search?q=file:///etc/passwd"
+    assert normalize_url("ftp://example.com/x") == "https://www.google.com/search?q=ftp://example.com/x"
+    assert normalize_url("javascript:alert(1)") == "https://www.google.com/search?q=javascript:alert(1)"
+    assert normalize_url("file:/C:/Windows/win.ini") == "https://www.google.com/search?q=file:/C:/Windows/win.ini"
+    assert normalize_url("about:crash") == "https://www.google.com/search?q=about:crash"
+    assert normalize_url("https://example.com/ok") == "https://example.com/ok"
+}
+
 test "soft sleep respects timer, pinned, media, busy, dirty" {
     let s = BrowserState.new()
     let active = s.open("A", "https://a.com", 0)
