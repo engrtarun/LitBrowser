@@ -5,9 +5,13 @@ GitHub-side protections that are (or are not yet) active.
 
 ## PR checks (`.github/workflows/ci.yml`)
 
-These eight job names are the required status checks for branch protection once
-protection is applied (tracked in #12). Until then they still run on every PR
-and must be green before merge.
+These eight job names are the required status checks on `main` and
+`source-of-truth` (issue #12). They run on every PR and must be green before
+merge.
+
+Pull-request runs use `concurrency` with `cancel-in-progress` only for
+`pull_request` events, so a superseded PR run (for example after a label or
+milestone edit) is cancelled; pushes to protected branches always finish.
 
 | Job | Runner | What it enforces | Source |
 | --- | --- | --- | --- |
@@ -17,7 +21,7 @@ and must be green before merge.
 | `pr-hygiene` | ubuntu-latest | Conventional Commits title (`feat`, `fix`, `perf`, `docs`, `refactor`, `test`, `build`, `ci`, `chore`, `revert`), 72 chars max, body references an issue (`Closes #12`). Also runs the `pr-intake` and `pr-hygiene` validator self-tests. Dependabot (`dependabot[bot]` only, #75): title must be `ci(deps): ...` (<=72 chars) and the body issue link is waived. | `tools/ci/pr_hygiene.py` |
 | `pr-intake` | ubuntu-latest | PR intake (brain decision Q10, #43): body closes an open same-repo issue (`Closes/Fixes/Resolves #N`), exactly one `area:*` label, and a milestone. Validator always runs from the base revision. Failed same-repo PRs are auto-drafted and get a sticky comment; draft status is reported but never a gate. Dependabot (`dependabot[bot]` only, #75): closing-issue link waived; still needs `type:ci`, exactly one `area:ci` label, and a milestone. Lookalike author strings get no exemption. | `tools/ci/pr_intake.py` |
 | `security-gate` | ubuntu-latest | Security rulebook (issue #47): baseline docs exist (`SECURITY.md` + `docs/security/*` incl. the reference PDF), `SECURITY.md` is real (0.0.x, no placeholder), and the PR body has a `## Security` section with checked boxes and a named `docs/security/reviews/NNNN-*.md` file that exists in the repo and has no open Critical/High finding in its `## Findings` table. Push runs check the baseline only. An empty PR body on a pull request fails. Dependabot (`dependabot[bot]` only, #75): review file waived, but changed files must stay inside `.github/workflows/*.yml` or `.github/dependabot.yml` and every external `uses:` must be pinned to a 40-char commit SHA. | `tools/ci/security_gate.py` |
-| `blood-check` | windows-latest | `blood pkg fetch` + `blood check` (typecheck & ownership) on the pinned toolchain. | `.github/workflows/ci.yml` |
+| `blood-check` | windows-latest | Blood lockfile audit (`blood_lock_audit.py`: allowlisted source repo, 40-char commit pin, `blake3:` digest, `pkg/` path, version-tag refs, cross-lock consistency, FFI/callback allowlist) + `blood pkg fetch` + `blood check` (typecheck & ownership) on the pinned toolchain. | `tools/ci/blood_lock_audit.py`, `.github/workflows/ci.yml` |
 | `blood-test` | windows-latest | `blood pkg fetch` + `blood test` on the pinned toolchain. | `.github/workflows/ci.yml` |
 
 Toolchain pin: `BLOOD_VERSION` in `.github/workflows/ci.yml` (currently
@@ -32,6 +36,8 @@ PR_TITLE="..." PR_BODY="Closes #N" python tools/ci/pr_hygiene.py
 python tools/ci/test_pr_intake.py
 python tools/ci/test_pr_hygiene.py
 python tools/ci/test_security_gate.py
+python tools/ci/test_blood_lock_audit.py
+python tools/ci/blood_lock_audit.py
 PR_BODY="..." python tools/ci/security_gate.py
 GITHUB_REPOSITORY=engrtarun/LitBrowser PR_BODY="Closes #N" PR_LABELS="area:ci" \
   PR_MILESTONE="M1" PR_DRAFT=false python tools/ci/pr_intake.py
@@ -40,11 +46,13 @@ blood pkg fetch && blood check && blood test
 
 ## GitHub-side protections (verified against the API)
 
-- Branch protection on `main`: **enabled**, strict up-to-date required, required
-  checks `ancestry-guard`, `d001-ban`, `forbidden-chats-assets`, `pr-hygiene`,
-  `blood-check`, `blood-test` (`GET /branches/main/protection` on 2026-12-31).
-  `pr-intake` and `security-gate` are not yet in that required list, and
-  `source-of-truth` protection is not verified. Tracked in issue #12.
+- Branch protection on `main` and `source-of-truth`: **enabled**, strict
+  up-to-date required, `enforce_admins` on, required checks `ancestry-guard`,
+  `d001-ban`, `forbidden-chats-assets`, `pr-hygiene`, `pr-intake`,
+  `security-gate`, `blood-check`, `blood-test` (`GET
+  /branches/<branch>/protection` on 2026-12-31). `source-of-truth` also requires
+  linear history and resolved conversations. Tracked in issue #12: keep this
+  list in sync whenever a job is added or renamed.
 - Merges are done manually by the repo owner after checks review. Agents must
   not push directly to `main` or `source-of-truth` and must not merge red PRs.
 
@@ -53,7 +61,14 @@ blood pkg fetch && blood check && blood test
 - Ecosystem: `github-actions` only, weekly, grouped minor/patch PRs, labels
   `type:ci` + `area:ci`, milestone M1, commit titles `ci(deps): ...`.
 - Dependabot cannot parse Blood `package.lock`, so Blood packages are not
-  covered by Dependabot.
+  covered by Dependabot version updates. The `blood-check` job audits every
+  `package.lock` and `packages/*/package.lock` (issue #77, F-007): allowlisted
+  source repo (`https://github.com/anomalyco/blood.git`), 40-char commit pin,
+  `blake3:` digest, `pkg/` path, `refs/tags/vX.Y.Z` refs only, matching copies
+  across lockfiles, `allow_ffi` only for `ui` / `ui.app`, callbacks only
+  `blood_ui_live_relayout_cb`. New source repos, FFI grants or callbacks need an
+  explicit change to the allowlist in `tools/ci/blood_lock_audit.py` and review
+  evidence. The audit has no advisory database; Blood version bumps stay manual.
 - No auto-merge and no auto-approval. Dependabot PRs go through the same
   required checks and manual owner merge.
 - Bot-aware gate rules are limited to the exact `dependabot[bot]` login:
