@@ -98,6 +98,8 @@ jobs:
         run: python3 -c "import glob,yaml,sys; [yaml.safe_load(open(f)) for f in sorted(glob.glob('.github/workflows/*.yml'))]"
       - name: Required-check docs drift guard
         run: python3 tools/ci/check_gate_drift.py
+      - name: PR intake validator self-test
+        run: python3 tools/ci/test_pr_intake.py
       - name: Title and issue link
         if: github.event_name == 'pull_request'
         env:
@@ -107,6 +109,68 @@ jobs:
       - name: Not a pull request
         if: github.event_name != 'pull_request'
         run: echo "push build, hygiene gate applies to pull requests only"
+
+  pr-intake:
+    name: pr-intake
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Required gate: always run the validator from the base revision, never
+          # from the PR's own copy, so a PR cannot rewrite the gate that checks it.
+          ref: ${{ github.event.pull_request.base.sha || github.sha }}
+      - name: Validate PR intake
+        id: intake
+        if: github.event_name == 'pull_request'
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+          PR_MILESTONE: ${{ github.event.pull_request.milestone.title }}
+          PR_DRAFT: ${{ github.event.pull_request.draft }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set +e
+          python3 tools/ci/pr_intake.py | tee "$RUNNER_TEMP/intake.txt"
+          code=${PIPESTATUS[0]}
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          exit 0
+      - name: Auto-draft and comment on failure
+        if: ${{ github.event_name == 'pull_request' && steps.intake.outputs.exit_code != '0' && github.event.pull_request.head.repo.full_name == github.repository }}
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_NODE_ID: ${{ github.event.pull_request.node_id }}
+        run: |
+          marker='<!-- pr-intake-gate -->'
+          {
+            echo "$marker"
+            echo
+            echo "PR intake gate failed. Fix these before review:"
+            echo
+            echo '```'
+            cat "$RUNNER_TEMP/intake.txt"
+            echo '```'
+          } > "$RUNNER_TEMP/intake-comment.txt"
+          existing=$(gh api "repos/$GH_REPO/issues/$PR_NUMBER/comments" --paginate --jq "[.[] | select(.user.login == \"github-actions[bot]\" and (.body | contains(\"$marker\")))] | first | .id // empty")
+          if [ -n "$existing" ]; then
+            gh api -X PATCH "repos/$GH_REPO/issues/comments/$existing" -f body="$(cat "$RUNNER_TEMP/intake-comment.txt")" > /dev/null
+          else
+            gh pr comment "$PR_NUMBER" --body-file "$RUNNER_TEMP/intake-comment.txt"
+          fi
+          gh api graphql -f query='mutation($id: ID!) { convertPullRequestToDraft(input: {pullRequestId: $id}) { pullRequest { isDraft } } }' -f id="$PR_NODE_ID" > /dev/null || echo "::warning::Could not convert PR to draft (already draft or missing permission)"
+      - name: PR intake failed
+        if: ${{ github.event_name == 'pull_request' && steps.intake.outputs.exit_code != '0' }}
+        run: exit 1
+      - name: Not a pull request
+        if: github.event_name != 'pull_request'
+        run: echo "push build, pr-intake gate applies to pull requests only"
 
   blood-check:
     name: blood-check
