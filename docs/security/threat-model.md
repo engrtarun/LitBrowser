@@ -124,3 +124,25 @@ Revisit this model when: WebView2 engine wiring lands, session/history
 persistence is added, a download manager, an updater, an MCP server, an agent
 tool, any local HTTP listener, or a new external service is introduced, or a
 security review finds a High issue.
+
+## 8. WebView2 engine wiring (PR #80)
+
+The Blood shell now embeds the Microsoft Edge WebView2 runtime through a
+pure-Blood cdylib (`packages/engine/lib.blood`, `litengine.dll`).
+
+- **Trust boundary:** rendered web content is untrusted and now runs in an
+  embedded browser process next to the shell window. Engine v1 exposes only
+  navigation (URL strings from the address bar), bounds sync, and visibility;
+  there are no agent tools, no JS bridges, and no `file:` support.
+- **Storage:** the engine sets its WebView2 user data folder to
+  `%LOCALAPPDATA%\LITBrowser\WebView2` (cookies/cache/profile).
+- **External service / download:** `WebView2Loader.dll` is fetched at build
+  time from NuGet `Microsoft.Web.WebView2` `1.0.4443.33` in
+  `.github/workflows/release.yml` and shipped in the release ZIP. The
+  runtime itself is the system-installed Evergreen WebView2 Runtime.
+- **Input rules:** the Blood-side `browser` package URL rules are not yet
+  enforced inside the embedded engine; the address bar is the only URL input
+  in v1.
+- **Residual risk:** loader download is version-pinned but not hash-pinned;
+  per-site permissions and URL policy enforcement in the engine are follow-ups
+  tracked on #58/#53.

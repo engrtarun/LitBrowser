@@ -132,6 +132,21 @@ jobs:
       - name: Build app
         run: blood build packages/app -o lit-browser.exe --release
 
+      - name: Build engine
+        working-directory: packages/engine
+        run: blood build --emit cdylib -o ../../litengine.dll --release .
+
+      - name: Fetch WebView2 SDK loader
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ver = '1.0.4443.33'
+          $nupkg = Join-Path $env:RUNNER_TEMP 'webview2.zip'
+          $sdk = Join-Path $env:RUNNER_TEMP 'webview2'
+          Invoke-WebRequest -Uri "https://www.nuget.org/api/v2/package/Microsoft.Web.WebView2/$ver" -OutFile $nupkg -UseBasicParsing
+          Expand-Archive -Path $nupkg -DestinationPath $sdk -Force
+          Copy-Item (Join-Path $sdk 'build/native/x64/WebView2Loader.dll') .
+
       - name: Package portable ZIP and checksums
         shell: pwsh
         env:
@@ -142,6 +157,8 @@ jobs:
           $dist = Join-Path $env:RUNNER_TEMP $name
           New-Item -ItemType Directory -Force -Path $dist | Out-Null
           Copy-Item lit-browser.exe $dist
+          Copy-Item litengine.dll $dist
+          Copy-Item WebView2Loader.dll $dist
           Copy-Item LICENSE $dist
           Copy-Item THIRD_PARTY_NOTICES.md $dist
           $zip = Join-Path $env:RUNNER_TEMP "$name.zip"

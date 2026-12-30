@@ -18,6 +18,12 @@ struct AppState {
     tabs: browser.BrowserState
     address: str
     status: str
+    pending: str
+    nav_seq: u64
+    last_seq: u64
+    ctx: u64
+    fp_nav: u64
+    fp_fit: u64
 }
 
 fn now_secs() -> u64 {
@@ -30,7 +36,8 @@ fn navigation_target(address: str) -> str {
     if browser.is_allowed_url(url) { url } else { "about:blank" }
 }
 
-fn draw(s: AppState, mut v: ui.View<Msg>) {
+fn draw(s: AppState, mut v: ui.View<Msg>) needs { EngineHost } {
+    let _ = engine_fit(s.fp_fit, s.ctx, 86u32, 30u32)
     // Firefox-like dark chrome palette.
     let c_bg = ui.Color.from_rgb(0x1C1B22, 1.0)
     let c_chrome = ui.Color.from_rgb(0x2B2A33, 1.0)
@@ -38,9 +45,9 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
     let c_border = ui.Color.from_rgb(0x52525E, 1.0)
     let c_text = ui.Color.from_rgb(0xFBFBFE, 1.0)
     let c_muted = ui.Color.from_rgb(0xBFBFC9, 1.0)
-    let c_accent = ui.Color.from_rgb(0x0060DF, 1.0)
-    let c_accent_hover = ui.Color.from_rgb(0x0250BB, 1.0)
-    let c_link = ui.Color.from_rgb(0x8CB4FF, 1.0)
+    let c_accent = ui.Color.from_rgb(0xE8622D, 1.0)
+    let c_accent_hover = ui.Color.from_rgb(0xFF8A3D, 1.0)
+    let c_link = ui.Color.from_rgb(0xFFB070, 1.0)
 
     let f_small = ui.Font.sized(11.0, 0u8)
     let f_body = ui.Font.sized(13.0, 0u8)
@@ -112,7 +119,7 @@ fn draw(s: AppState, mut v: ui.View<Msg>) {
     }
 }
 
-fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
+fn on(mut s: AppState, move msg: Msg, move _cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { EngineHost } {
     match msg {
         Msg.Changed(text) => { s.address = text; s.status = "Ready to navigate." }
         Msg.Go => {
@@ -123,11 +130,15 @@ fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
             } else if s.tabs.navigate(s.tabs.selected, url.clone(), "", now_secs()) {
                 s.status = "Navigated to ${url}"
             }
+            s.pending = url.clone()
+            s.nav_seq = s.nav_seq + 1u64
             s.address = url
         }
         Msg.NewTab => {
             let id = s.tabs.open("New Tab", "https://www.google.com", now_secs())
             s.address = "https://www.google.com"
+            s.pending = "https://www.google.com"
+            s.nav_seq = s.nav_seq + 1u64
             s.status = "New tab #${id}. Type a URL and press Go."
         }
         Msg.SelectTab(id) => {
@@ -135,6 +146,8 @@ fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
                 if s.tabs.find_index(id) is .Some(idx) {
                     s.address = s.tabs.tabs[idx].url.clone()
                 }
+                s.pending = s.address.clone()
+                s.nav_seq = s.nav_seq + 1u64
                 s.status = "Selected tab #${id}."
             }
         }
@@ -143,6 +156,8 @@ fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
                 if s.tabs.find_index(s.tabs.selected) is .Some(idx) {
                     s.address = s.tabs.tabs[idx].url.clone()
                 }
+                s.pending = s.address.clone()
+                s.nav_seq = s.nav_seq + 1u64
                 s.status = "Closed tab #${id}."
             }
         }
@@ -150,6 +165,8 @@ fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
             let id = s.tabs.selected
             if s.tabs.go_back(id, now_secs()) is .Some(url) {
                 s.address = url.clone()
+                s.pending = url.clone()
+                s.nav_seq = s.nav_seq + 1u64
                 s.status = "Back to ${url}"
             } else {
                 s.status = "No back history."
@@ -159,6 +176,8 @@ fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
             let id = s.tabs.selected
             if s.tabs.go_forward(id, now_secs()) is .Some(url) {
                 s.address = url.clone()
+                s.pending = url.clone()
+                s.nav_seq = s.nav_seq + 1u64
                 s.status = "Forward to ${url}"
             } else {
                 s.status = "No forward history."
@@ -168,6 +187,8 @@ fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
             if s.tabs.find_index(s.tabs.selected) is .Some(idx) {
                 let url = s.tabs.tabs[idx].url.clone()
                 s.address = url.clone()
+                s.pending = url.clone()
+                s.nav_seq = s.nav_seq + 1u64
                 s.status = "Reloaded ${url}"
             } else {
                 s.status = "Nothing to reload."
@@ -190,6 +211,11 @@ fn on(mut s: AppState, move msg: Msg, mut _cmds: ui.Cmds<Msg>) {
             }
         }
     }
+    if s.ctx != 0u64 && s.fp_nav != 0u64 && s.nav_seq != s.last_seq {
+        s.last_seq = s.nav_seq
+        let _ = engine_navigate(s.fp_nav, s.ctx, s.pending)
+    }
+    _cmds
 }
 
 pub fn main() -> u8 {
@@ -197,15 +223,41 @@ pub fn main() -> u8 {
         tabs: browser.BrowserState.new()
         address: "https://www.google.com"
         status: "LIT Browser ready. Local session only."
+        pending: ""
+        nav_seq: 0u64
+        last_seq: 0u64
+        ctx: 0u64
+        fp_nav: 0u64
+        fp_fit: 0u64
     }
-    let _ = state.tabs.open("New Tab", "about:start", now_secs())
+    let _ = state.tabs.open("New Tab", "https://www.google.com", now_secs())
     provide { ui.WindowHost } {
-        ui.app.run("LIT Browser", 1200.0, 800.0, move state, draw, on)
+        let sh = ui.Window.open(1200.0, 800.0, "LIT Browser", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+        if !sh.is_open() { return 2u8 }
+        defer sh.close()
+        state.fp_nav = 0u64
+        provide { std.Unsafe } {
+            provide { EngineHost } {
+                let m = EngineHost.load_library(c"litengine.dll")
+                if m != 0u64 {
+                    state.fp_nav = EngineHost.get_proc(m, c"lit_engine_navigate")
+                    let f_new = EngineHost.get_proc(m, c"lit_engine_new")
+                    state.fp_fit = EngineHost.get_proc(m, c"lit_engine_fit")
+                    let hwnd = EngineHost.hwnd_for_host(sh.host_handle())
+                    if hwnd != 0u64 && f_new != 0u64 {
+                        state.ctx = EngineHost.new_ctx(f_new, hwnd, state.address)
+                    }
+                }
+                let scene = ui.Scene.new<Msg>(1200.0, 800.0)
+                ui.Window.run_with(mut sh, mut scene, mut state, 16u64, draw, on)
+                return 0u8
+            }
+        }
     }
 }
 
 test "address bar state machine" {
-    let s = AppState { tabs: browser.BrowserState.new(), address: "example.com", status: "" }
+    let s = AppState { tabs: browser.BrowserState.new(), address: "example.com", status: "", pending: "", nav_seq: 0u64, last_seq: 0u64, ctx: 0u64, fp_nav: 0u64, fp_fit: 0u64 }
     // Pure state checks only; UI callback tests live in ui package.
     assert browser.normalize_url(s.address) == "https://example.com"
     let id = s.tabs.open("Example", "https://example.com", 1)
@@ -224,7 +276,7 @@ test "navigation boundary blocks unsafe schemes" {
 }
 
 test "navigate updates selected tab only" {
-    let s = AppState { tabs: browser.BrowserState.new(), address: "", status: "" }
+    let s = AppState { tabs: browser.BrowserState.new(), address: "", status: "", pending: "", nav_seq: 0u64, last_seq: 0u64, ctx: 0u64, fp_nav: 0u64, fp_fit: 0u64 }
     let a = s.tabs.open("A", "https://a.example", 1)
     let b = s.tabs.open("B", "https://b.example", 2)
     assert s.tabs.selected == b
@@ -235,7 +287,7 @@ test "navigate updates selected tab only" {
 }
 
 test "tab lifecycle and history stay per tab" {
-    let s = AppState { tabs: browser.BrowserState.new(), address: "", status: "" }
+    let s = AppState { tabs: browser.BrowserState.new(), address: "", status: "", pending: "", nav_seq: 0u64, last_seq: 0u64, ctx: 0u64, fp_nav: 0u64, fp_fit: 0u64 }
     let a = s.tabs.open("A", "https://a.example", 1)
     let b = s.tabs.open("B", "https://b.example", 2)
     assert s.tabs.navigate(a, navigation_target("a.example/2"), "", 3)

@@ -172,3 +172,14 @@ Per-ID statuses with evidence for the current tree live in
 - A PR that adds storage, downloads, agent tools, a server, or an external
   service without updating this checklist and `threat-model.md`.
 - Branch protection not applied before the 0.0.x release (issue #12).
+
+## Appendix - WebView2 engine (PR #80)
+
+- **Storage (SEC-4.*):** WebView2 user data folder is explicit
+  (`%LOCALAPPDATA%\LITBrowser\WebView2`); no other files are written.
+- **Input (SEC-5.*):** engine v1 only navigates to the URL string passed by the
+  shell address bar; no HTML injection, no JS bridge, no `file:` scheme.
+- **Dependencies / release (SEC-7.*, SEC-8.*):** `WebView2Loader.dll` is
+  downloaded at build time from NuGet `Microsoft.Web.WebView2`
+  `1.0.4443.33` and included in the release ZIP; `litengine.dll` is built
+  from Blood source in the same workflow.
