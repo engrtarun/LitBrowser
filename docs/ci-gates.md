@@ -72,6 +72,9 @@ blood pkg fetch && blood check && blood test
 - Required secrets: `LITBROWSERJR_PRIVATE_KEY`, `GROQ_API_KEY`.
   Required variables: `LITBROWSERJR_APP_ID`, `LITBROWSERJR_CLIENT_ID`,
   `OPENCODE_MODEL`.
+- Skills: the bot reads `.opencode/skills/` (our-voice, web-research,
+  source-driven-development, code-review-and-quality) so replies are friendly
+  English with real links and concrete code suggestions.
 - Boundaries: no direct push to `main`, no fork code execution, no merge
   unless the comment says `merge` and all required checks pass.
 
