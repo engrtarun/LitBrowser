@@ -89,6 +89,8 @@ jobs:
           VERSION: ${{ steps.ver.outputs.version }}
         run: |
           set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           notes=$(git log --format='- %s (%h)' "${{ steps.ver.outputs.base }}..HEAD")
           git tag -a "$VERSION" -m "Release $VERSION"
           git push origin "$VERSION"
