@@ -14,9 +14,9 @@ and must be green before merge.
 | `ancestry-guard` | ubuntu-latest | On push: `github.event.before` must be an ancestor of `github.event.after`. All-zeros `before` and rewritten history fail. | `.github/workflows/ci.yml` |
 | `d001-ban` | ubuntu-latest | D-001: Blood only. Fails on `.c .cc .cpp .h .hpp .rs .js .ts .py .html .dll` etc. outside `tools/`, `docs/`, `.github/`. Under `packages/engine/` only `.blood` files are allowed (PR #36 / #22). | `tools/ci/d001_ban.py` |
 | `forbidden-chats-assets` | ubuntu-latest | No private chat exports (`INDEX.md`, `.sync_state.json`, `sessions/`, `shots/`, `thumbnails/`), no images/video/audio/archives/binaries, and files over 512 KB outside `tools/`, `docs/`, `.github/` and the pinned `HARDCODED_ALLOW` entry (PR #37 / #23). | `tools/ci/forbidden_assets.py` |
-| `pr-hygiene` | ubuntu-latest | Conventional Commits title (`feat`, `fix`, `perf`, `docs`, `refactor`, `test`, `build`, `ci`, `chore`, `revert`), 72 chars max, body references an issue (`Closes #12`). Also runs the `pr-intake` validator self-tests. | `tools/ci/pr_hygiene.py` |
-| `pr-intake` | ubuntu-latest | PR intake (brain decision Q10, #43): body closes an open same-repo issue (`Closes/Fixes/Resolves #N`), exactly one `area:*` label, and a milestone. Validator always runs from the base revision. Failed same-repo PRs are auto-drafted and get a sticky comment; draft status is reported but never a gate. | `tools/ci/pr_intake.py` |
-| `security-gate` | ubuntu-latest | Security rulebook (issue #47): baseline docs exist (`SECURITY.md` + `docs/security/*` incl. the reference PDF), `SECURITY.md` is real (0.0.x, no placeholder), and the PR body has a `## Security` section with checked boxes and a named `docs/security/reviews/NNNN-*.md` file that exists in the repo and has no open Critical/High finding in its `## Findings` table. Push runs check the baseline only. An empty PR body on a pull request fails. | `tools/ci/security_gate.py` |
+| `pr-hygiene` | ubuntu-latest | Conventional Commits title (`feat`, `fix`, `perf`, `docs`, `refactor`, `test`, `build`, `ci`, `chore`, `revert`), 72 chars max, body references an issue (`Closes #12`). Also runs the `pr-intake` and `pr-hygiene` validator self-tests. Dependabot (`dependabot[bot]` only, #75): title must be `ci(deps): ...` (<=72 chars) and the body issue link is waived. | `tools/ci/pr_hygiene.py` |
+| `pr-intake` | ubuntu-latest | PR intake (brain decision Q10, #43): body closes an open same-repo issue (`Closes/Fixes/Resolves #N`), exactly one `area:*` label, and a milestone. Validator always runs from the base revision. Failed same-repo PRs are auto-drafted and get a sticky comment; draft status is reported but never a gate. Dependabot (`dependabot[bot]` only, #75): closing-issue link waived; still needs `type:ci`, exactly one `area:ci` label, and a milestone. Lookalike author strings get no exemption. | `tools/ci/pr_intake.py` |
+| `security-gate` | ubuntu-latest | Security rulebook (issue #47): baseline docs exist (`SECURITY.md` + `docs/security/*` incl. the reference PDF), `SECURITY.md` is real (0.0.x, no placeholder), and the PR body has a `## Security` section with checked boxes and a named `docs/security/reviews/NNNN-*.md` file that exists in the repo and has no open Critical/High finding in its `## Findings` table. Push runs check the baseline only. An empty PR body on a pull request fails. Dependabot (`dependabot[bot]` only, #75): review file waived, but changed files must stay inside `.github/workflows/*.yml` or `.github/dependabot.yml` and every external `uses:` must be pinned to a 40-char commit SHA. | `tools/ci/security_gate.py` |
 | `blood-check` | windows-latest | `blood pkg fetch` + `blood check` (typecheck & ownership) on the pinned toolchain. | `.github/workflows/ci.yml` |
 | `blood-test` | windows-latest | `blood pkg fetch` + `blood test` on the pinned toolchain. | `.github/workflows/ci.yml` |
 
@@ -30,6 +30,7 @@ python tools/ci/d001_ban.py $(git diff --name-only origin/main...HEAD)
 python tools/ci/forbidden_assets.py $(git diff --name-only origin/main...HEAD)
 PR_TITLE="..." PR_BODY="Closes #N" python tools/ci/pr_hygiene.py
 python tools/ci/test_pr_intake.py
+python tools/ci/test_pr_hygiene.py
 python tools/ci/test_security_gate.py
 PR_BODY="..." python tools/ci/security_gate.py
 GITHUB_REPOSITORY=engrtarun/LitBrowser PR_BODY="Closes #N" PR_LABELS="area:ci" \
@@ -39,12 +40,31 @@ blood pkg fetch && blood check && blood test
 
 ## GitHub-side protections (verified against the API)
 
-- Branch protection for `main` and `source-of-truth`: **not yet enabled**
-  (`GET /branches/main/protection` returns 404 as of 2026-12-31). Issue #12
-  applies rulesets with the eight job names above as required checks and no
-  bypass. Do not claim protection exists until the API returns it.
+- Branch protection on `main`: **enabled**, strict up-to-date required, required
+  checks `ancestry-guard`, `d001-ban`, `forbidden-chats-assets`, `pr-hygiene`,
+  `blood-check`, `blood-test` (`GET /branches/main/protection` on 2026-12-31).
+  `pr-intake` and `security-gate` are not yet in that required list, and
+  `source-of-truth` protection is not verified. Tracked in issue #12.
 - Merges are done manually by the repo owner after checks review. Agents must
   not push directly to `main` or `source-of-truth` and must not merge red PRs.
+
+## Dependabot (`.github/dependabot.yml`, issue #75)
+
+- Ecosystem: `github-actions` only, weekly, grouped minor/patch PRs, labels
+  `type:ci` + `area:ci`, milestone M1, commit titles `ci(deps): ...`.
+- Dependabot cannot parse Blood `package.lock`, so Blood packages are not
+  covered by Dependabot.
+- No auto-merge and no auto-approval. Dependabot PRs go through the same
+  required checks and manual owner merge.
+- Bot-aware gate rules are limited to the exact `dependabot[bot]` login:
+  `pr-intake` waives only the closing-issue link (still needs `type:ci`, one
+  `area:ci`, milestone); `pr-hygiene` waives the body issue link and requires
+  `ci(deps): ...` titles; `security-gate` waives only the human review file and
+  requires changed files inside `.github/workflows/*.yml` or
+  `.github/dependabot.yml` plus SHA-pinned `uses:` refs.
+- CodeQL default setup is enabled for `actions` and `python`; Dependabot
+  alerts and security updates are enabled on the repo (no automated fix PRs
+  merged without passing checks).
 
 ## Releases (`.github/workflows/release.yml`)
 

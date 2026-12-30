@@ -79,6 +79,33 @@ class SecurityGateTest(unittest.TestCase):
         )
         self.assertEqual(sg.open_blocking_findings(review), [])
 
+    def test_all_workflow_actions_are_sha_pinned(self):
+        self.assertEqual(sg.check_pinned_actions(), [])
+
+    def test_unpinned_uses_detected(self):
+        sha = "a" * 40
+        text = (
+            "steps:\n"
+            "  - uses: actions/checkout@v7 # floating\n"
+            f"  - uses: actions/setup-python@{sha} # pinned\n"
+            "  - uses: ./local-action\n"
+            "  - uses: docker://alpine:3\n"
+        )
+        self.assertEqual(sg.unpinned_uses(text), ["actions/checkout@v7"])
+
+    def test_dependabot_scope_accepts_only_ci_files(self):
+        ok = [".github/dependabot.yml", ".github/workflows/ci.yml"]
+        self.assertEqual(sg.check_dependabot_files(ok), [])
+        bad = [".github/workflows/ci.yml", "packages/app/lib.blood"]
+        errs = sg.check_dependabot_files(bad)
+        self.assertTrue(any("packages/app/lib.blood" in e for e in errs))
+        self.assertTrue(any("empty" in e for e in sg.check_dependabot_files([])))
+
+    def test_exact_bot_login_only(self):
+        self.assertTrue(sg.is_dependabot("dependabot[bot]"))
+        self.assertFalse(sg.is_dependabot("dependabot"))
+        self.assertFalse(sg.is_dependabot("evil-dependabot[bot]"))
+
 
 if __name__ == "__main__":
     unittest.main()

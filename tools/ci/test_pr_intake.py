@@ -101,5 +101,45 @@ class EvaluateTests(unittest.TestCase):
         self.assertTrue(any("could not verify" in p for p in problems))
 
 
+class DependabotTests(unittest.TestCase):
+    BOT = "dependabot[bot]"
+
+    def test_dependabot_passes_without_closing_link(self):
+        problems = pr_intake.evaluate(
+            "",
+            ["type:ci", "area:ci"],
+            "M1",
+            repo=REPO,
+            lookup=lookup(),
+            author=self.BOT,
+        )
+        self.assertEqual(problems, [])
+
+    def test_dependabot_still_needs_type_milestone_and_one_area(self):
+        problems = pr_intake.evaluate(
+            "", [], "", repo=REPO, lookup=lookup(), author=self.BOT
+        )
+        self.assertTrue(any("type:ci" in p for p in problems))
+        self.assertTrue(any("milestone" in p for p in problems))
+        self.assertTrue(any("exactly one" in p for p in problems))
+
+    def test_dependabot_must_use_area_ci(self):
+        problems = pr_intake.evaluate(
+            "",
+            ["type:ci", "area:app"],
+            "M1",
+            repo=REPO,
+            lookup=lookup(),
+            author=self.BOT,
+        )
+        self.assertTrue(any("must use `area:ci`" in p for p in problems))
+
+    def test_lookalike_author_is_treated_as_human(self):
+        problems = pr_intake.evaluate(
+            "no link", ["type:ci", "area:ci"], "M1", repo=REPO, lookup=lookup(), author="dependabot"
+        )
+        self.assertTrue(any("closing reference" in p for p in problems))
+
+
 if __name__ == "__main__":
     unittest.main()
