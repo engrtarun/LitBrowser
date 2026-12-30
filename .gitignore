@@ -6,3 +6,8 @@
 *.exp
 *.o
 *.obj
+.env*
+.dev.vars
+AUDIT.md
+*.zip
+__pycache__/
