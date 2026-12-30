@@ -5,6 +5,11 @@ has no open Critical/High finding.
 
 Baseline checks always run. PR checks run only when PR_BODY is set (pull_request
 events), so push runs stay green. An empty PR_BODY on a pull_request event fails.
+
+Dependabot (issue #75): the exact `dependabot[bot]` login is not given a blanket
+bypass. It skips only the human review-file requirement, and in exchange must
+change only `.github/workflows/*.yml` or `.github/dependabot.yml`, with every
+external `uses:` ref pinned to a full 40-char commit SHA.
 """
 import os
 import pathlib
@@ -113,11 +118,66 @@ def check_body(body: str) -> list[str]:
     return errors
 
 
+# --- Dependabot (issue #75): exact bot login, narrow scope, SHA-pinned actions ---
+DEPENDABOT_LOGIN = "dependabot[bot]"
+USES_RE = re.compile(r"^\s*(?:-\s*)?uses:\s*([^\s#]+)", flags=re.M)
+PINNED_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
+DEPENDABOT_FILE_RE = re.compile(
+    r"^(?:\.github/workflows/[\w.-]+\.ya?ml|\.github/dependabot\.yml)$"
+)
+
+
+def is_dependabot(author: str) -> bool:
+    return (author or "").strip().lower() == DEPENDABOT_LOGIN
+
+
+def unpinned_uses(workflow_text: str) -> list[str]:
+    """Return `uses:` refs that are external and not pinned to a 40-char SHA."""
+    bad = []
+    for ref in USES_RE.findall(workflow_text):
+        if ref.startswith("./") or ref.startswith("docker://"):
+            continue
+        name, _, version = ref.partition("@")
+        if not version or not PINNED_SHA_RE.match(version):
+            bad.append(ref)
+    return bad
+
+
+def check_dependabot_files(changed: list[str]) -> list[str]:
+    if not changed:
+        return ["dependabot PR: changed file list is empty (PR_FILES unset?)"]
+    bad = [f for f in changed if not DEPENDABOT_FILE_RE.match(f)]
+    if bad:
+        return [
+            "dependabot PR changes files outside .github/workflows/ and "
+            f".github/dependabot.yml: {', '.join(sorted(bad))}"
+        ]
+    return []
+
+
+def check_pinned_actions() -> list[str]:
+    errors = []
+    wf_dir = ROOT / ".github" / "workflows"
+    for path in sorted(list(wf_dir.glob("*.yml")) + list(wf_dir.glob("*.yaml"))):
+        text = path.read_text(encoding="utf-8")
+        for ref in unpinned_uses(text):
+            errors.append(f"action not pinned to a 40-char SHA in {path.name}: {ref}")
+    return errors
+
+
 def main() -> int:
     errors = check_baseline()
+    author = os.environ.get("PR_AUTHOR", "")
     body = os.environ.get("PR_BODY")
     checked_body = body is not None
-    if checked_body:
+    if checked_body and is_dependabot(author):
+        files = [
+            x for x in re.split(r"[\s,]+", os.environ.get("PR_FILES", "")) if x
+        ]
+        errors += check_dependabot_files(files)
+        errors += check_pinned_actions()
+        print("security-gate: dependabot[bot] PR: review file waived, checking file scope + SHA pins")
+    elif checked_body:
         errors += check_body(body.strip())
     else:
         print("security-gate: baseline only (PR_BODY not set)")

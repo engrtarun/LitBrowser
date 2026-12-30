@@ -2,6 +2,8 @@ name: CI
 
 on:
   pull_request:
+    # Label/milestone edits made right after opening a PR must re-run the gates.
+    types: [opened, synchronize, reopened, labeled, unlabeled, milestoned, demilestoned]
   push:
     branches: [main, source-of-truth]
   workflow_dispatch:
@@ -21,7 +23,7 @@ jobs:
     name: ancestry-guard
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - name: Push must be a fast-forward
@@ -54,7 +56,7 @@ jobs:
     name: d001-ban
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - name: Collect changed files
@@ -75,7 +77,7 @@ jobs:
     name: forbidden-chats-assets
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - name: Collect changed files
@@ -93,18 +95,21 @@ jobs:
     name: pr-hygiene
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Workflow YAML parses
         run: python3 -c "import glob,yaml,sys; [yaml.safe_load(open(f)) for f in sorted(glob.glob('.github/workflows/*.yml'))]"
       - name: Required-check docs drift guard
         run: python3 tools/ci/check_gate_drift.py
       - name: PR intake validator self-test
         run: python3 tools/ci/test_pr_intake.py
+      - name: PR hygiene validator self-test
+        run: python3 tools/ci/test_pr_hygiene.py
       - name: Title and issue link
         if: github.event_name == 'pull_request'
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: python3 tools/ci/pr_hygiene.py
       - name: Not a pull request
         if: github.event_name != 'pull_request'
@@ -118,7 +123,7 @@ jobs:
       issues: write
       pull-requests: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # Required gate: always run the validator from the base revision, never
           # from the PR's own copy, so a PR cannot rewrite the gate that checks it.
@@ -128,6 +133,7 @@ jobs:
         if: github.event_name == 'pull_request'
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
           PR_MILESTONE: ${{ github.event.pull_request.milestone.title }}
           PR_DRAFT: ${{ github.event.pull_request.draft }}
@@ -176,19 +182,29 @@ jobs:
     name: security-gate
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
       - name: Security gate self-test
         run: python3 tools/ci/test_security_gate.py
       - name: Security baseline and PR security section
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
-        run: python3 tools/ci/security_gate.py
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" != "pull_request" ]; then
+            unset PR_BODY
+          else
+            PR_FILES="$(git diff --name-only "origin/${{ github.base_ref }}...HEAD" | tr '\n' ' ')"
+            export PR_FILES
+          fi
+          python3 tools/ci/security_gate.py
 
   blood-check:
     name: blood-check
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: acifani/setup-blood@ad1446db69e23a2badbdf54ec6f10f6fbffbdf04
         with:
           blood-version: ${{ env.BLOOD_VERSION }}
@@ -202,7 +218,7 @@ jobs:
     name: blood-test
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: acifani/setup-blood@ad1446db69e23a2badbdf54ec6f10f6fbffbdf04
         with:
           blood-version: ${{ env.BLOOD_VERSION }}

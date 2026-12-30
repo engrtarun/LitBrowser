@@ -33,7 +33,7 @@ jobs:
       base: ${{ steps.ver.outputs.base }}
       bump: ${{ steps.ver.outputs.bump }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
@@ -120,7 +120,7 @@ jobs:
     if: needs.prepare.outputs.skip != 'true'
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: acifani/setup-blood@ad1446db69e23a2badbdf54ec6f10f6fbffbdf04
         with:
           blood-version: ${{ env.BLOOD_VERSION }}

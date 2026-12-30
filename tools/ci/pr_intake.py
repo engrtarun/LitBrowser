@@ -3,6 +3,10 @@
 Brain decision Q10 (issue #43). Draft status is reported but never fails this
 check. Closing references are verified against the GitHub API: each one must
 resolve to an open issue, not a pull request, in this repository.
+
+Dependabot (issue #75): the exact `dependabot[bot]` login is exempt from the
+closing-issue link only (Dependabot cannot add one). It must still carry
+`type:ci`, exactly one `area:ci` label and a milestone.
 """
 from __future__ import annotations
 
@@ -23,8 +27,13 @@ CLOSING_RE = re.compile(
     re.I,
 )
 AREA_RE = re.compile(r"^area:")
+DEPENDABOT_LOGIN = "dependabot[bot]"
 
 IssueLookup = Callable[[int], "dict | None"]
+
+
+def is_dependabot(author: str) -> bool:
+    return author.strip().lower() == DEPENDABOT_LOGIN
 
 
 def closing_refs(body: str) -> list[tuple[str | None, int]]:
@@ -79,16 +88,25 @@ def evaluate(
     repo: str = "",
     draft: bool = False,
     lookup: IssueLookup | None = None,
+    author: str = "",
 ) -> list[str]:
     """Return a list of gate problems; empty list means the PR passes intake."""
     _ = draft  # reported by main(), never a gate
-    problems = _check_closing_refs(body, repo, lookup)
+    bot = is_dependabot(author)
+    problems: list[str] = []
+    if bot:
+        if "type:ci" not in labels:
+            problems.append("dependabot PR needs the `type:ci` label")
+    else:
+        problems += _check_closing_refs(body, repo, lookup)
 
     areas = [x for x in labels if AREA_RE.match(x)]
     if len(areas) != 1:
         problems.append(
             f"need exactly one `area:*` label, found {len(areas)}: {areas or 'none'}"
         )
+    elif bot and areas[0] != "area:ci":
+        problems.append(f"dependabot PR must use `area:ci`, found {areas}")
 
     if not milestone.strip():
         problems.append("PR must sit in a milestone")
@@ -129,6 +147,7 @@ def main() -> int:
         "yes",
     }
     repo = (os.environ.get("GITHUB_REPOSITORY", "") or "").strip()
+    author = (os.environ.get("PR_AUTHOR", "") or "").strip()
     token = (
         os.environ.get("GITHUB_TOKEN", "") or os.environ.get("GH_TOKEN", "") or ""
     ).strip()
@@ -137,7 +156,7 @@ def main() -> int:
         lookup = lambda number: fetch_issue(repo, number, token)
 
     problems = evaluate(
-        body, labels, milestone, repo=repo, draft=draft, lookup=lookup
+        body, labels, milestone, repo=repo, draft=draft, lookup=lookup, author=author
     )
 
     print(f"pr-intake: draft={str(draft).lower()} (reported only, not a gate)")
@@ -146,6 +165,12 @@ def main() -> int:
         for problem in problems:
             print(f"  {problem}")
         return 1
+    if is_dependabot(author):
+        print(
+            f"pr-intake OK (dependabot[bot]: closing link waived, labels={labels}, "
+            f"milestone={milestone})"
+        )
+        return 0
     print(
         f"pr-intake OK (labels={labels}, milestone={milestone}, "
         f"closing={closing_refs(body)})"

@@ -1,0 +1,27 @@
+version: 2
+updates:
+  # Only ecosystem Dependabot can parse for this repo today: Blood package.lock
+  # is not supported by Dependabot (tracked separately).
+  - package-ecosystem: github-actions
+    directory: "/"
+    target-branch: main
+    schedule:
+      interval: weekly
+      day: monday
+      time: "05:00"
+      timezone: "Asia/Kolkata"
+    open-pull-requests-limit: 10
+    labels:
+      - type:ci
+      - area:ci
+    milestone: 1 # M1 — Guardrails & Repo Lock
+    commit-message:
+      prefix: "ci"
+      include: "scope"
+    groups:
+      actions-minor-patch:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch

@@ -22,7 +22,7 @@ jobs:
     steps:
       - name: Create LitBrowserJr installation token
         id: app-token
-        uses: actions/create-github-app-token@v3.5.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.LITBROWSERJR_CLIENT_ID }}
           private-key: ${{ secrets.LITBROWSERJR_PRIVATE_KEY }}
@@ -36,7 +36,7 @@ jobs:
           permission-actions: read
 
       - name: Checkout main
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: main
           token: ${{ steps.app-token.outputs.token }}
