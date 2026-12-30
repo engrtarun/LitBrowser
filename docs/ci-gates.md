@@ -1,15 +1,20 @@
 # CI Gates
 
-Machine-readable list of the checks that gate every pull request. Branch
-protection on `main` and `source-of-truth` requires exactly these job names;
-nothing merges without all six green.
+Machine-readable list of the checks that gate every pull request, and of the
+GitHub-side protections that are (or are not yet) active.
+
+## PR checks (`.github/workflows/ci.yml`)
+
+These six job names are the required status checks for branch protection once
+protection is applied (tracked in #12). Until then they still run on every PR
+and must be green before merge.
 
 | Job | Runner | What it enforces | Source |
 | --- | --- | --- | --- |
-| `ancestry-guard` | ubuntu-latest | On push: `github.event.before` must be an ancestor of `github.event.after`. All-zeros `before` (branch creation / force push) and rewritten history fail. On PR: linear history + strict up-to-date come from branch protection. | `.github/workflows/ci.yml` |
-| `d001-ban` | ubuntu-latest | D-001: Blood only. Fails on any `.c .cc .cpp .h .hpp .rs .js .ts .py .html .dll` etc. outside `tools/`, `docs/`, `.github/`; `packages/engine/**` is always a violation. | `tools/ci/d001_ban.py` |
-| `forbidden-chats-assets` | ubuntu-latest | No private chat exports (`INDEX.md`, `.sync_state.json`, `sessions/`, `shots/`, `thumbnails/`), no images/video/audio/archives/binaries, nothing over 512 KB outside the allowlist. | `tools/ci/forbidden_assets.py` |
-| `pr-hygiene` | ubuntu-latest | Conventional Commits title, ≤72 chars, body references an issue (`Closes #12`). | `tools/ci/pr_hygiene.py` |
+| `ancestry-guard` | ubuntu-latest | On push: `github.event.before` must be an ancestor of `github.event.after`. All-zeros `before` and rewritten history fail. | `.github/workflows/ci.yml` |
+| `d001-ban` | ubuntu-latest | D-001: Blood only. Fails on `.c .cc .cpp .h .hpp .rs .js .ts .py .html .dll` etc. outside `tools/`, `docs/`, `.github/`. Under `packages/engine/` only `.blood` files are allowed (PR #36 / #22). | `tools/ci/d001_ban.py` |
+| `forbidden-chats-assets` | ubuntu-latest | No private chat exports (`INDEX.md`, `.sync_state.json`, `sessions/`, `shots/`, `thumbnails/`), no images/video/audio/archives/binaries, and files over 512 KB outside `tools/`, `docs/`, `.github/` and the pinned `HARDCODED_ALLOW` entry (PR #37 / #23). | `tools/ci/forbidden_assets.py` |
+| `pr-hygiene` | ubuntu-latest | Conventional Commits title (`feat`, `fix`, `perf`, `docs`, `refactor`, `test`, `build`, `ci`, `chore`, `revert`), 72 chars max, body references an issue (`Closes #12`). | `tools/ci/pr_hygiene.py` |
 | `blood-check` | windows-latest | `blood pkg fetch` + `blood check` (typecheck & ownership) on the pinned toolchain. | `.github/workflows/ci.yml` |
 | `blood-test` | windows-latest | `blood pkg fetch` + `blood test` on the pinned toolchain. | `.github/workflows/ci.yml` |
 
@@ -21,14 +26,37 @@ Run the same gates locally before opening a PR:
 ```sh
 python tools/ci/d001_ban.py $(git diff --name-only origin/main...HEAD)
 python tools/ci/forbidden_assets.py $(git diff --name-only origin/main...HEAD)
+PR_TITLE="..." PR_BODY="Closes #N" python tools/ci/pr_hygiene.py
 blood pkg fetch && blood check && blood test
 ```
 
-Rules that no agent may override:
+## GitHub-side protections (verified against the API)
 
-- No direct push to `main` or `source-of-truth`. Branch protection with
-  `enforce_admins` on.
+- Branch protection for `main` and `source-of-truth`: **not yet enabled**
+  (`GET /branches/main/protection` returns 404 as of 2026-12-31). Issue #12
+  applies rulesets with the six job names above as required checks and no
+  bypass. Do not claim protection exists until the API returns it.
+- Merges are done manually by the repo owner after checks review. Agents must
+  not push directly to `main` or `source-of-truth` and must not merge red PRs.
+
+## Releases (`.github/workflows/release.yml`)
+
+- Trigger: manual `workflow_dispatch` only; merges to `main` never release by
+  themselves. Inputs: `bump` (`auto-0.0.x`, `patch`, `minor`, `major`) and
+  `dry_run`.
+- Versioning while on `0.0.x`: every releasable change (`feat`, `fix`, `perf`,
+  `revert`, or a breaking change) bumps the patch digit only, so releases go
+  v0.0.1 -> v0.0.2 -> v0.0.3. Minor/major bumps happen only when explicitly
+  forced via `bump`.
+- Artifacts: `lit-browser-vX.Y.Z-windows-x64.zip` (app exe + `LICENSE` +
+  `THIRD_PARTY_NOTICES.md`) and `SHA256SUMS.txt`, built on `windows-latest`
+  with the pinned Blood toolchain. `dry_run=true` builds and prints the
+  version without tagging or publishing (PR #25 / #18).
+- Tags and releases come from the release workflow only, never from a branch.
+
+## Rules that no agent may override
+
+- No direct push to `main` or `source-of-truth`.
 - No merge with a failing or missing required check, no admin bypass, no
   "temporary shim" exemption agreed in chat.
-- Tags and releases come from the release workflow only, never from a branch.
 - GitHub API state wins over any chat claim about the repo.
