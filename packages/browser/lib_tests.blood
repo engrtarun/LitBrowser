@@ -1,0 +1,74 @@
+namespace browser
+
+test "open, activate and navigate" {
+    let s = BrowserState.new()
+    let a = s.open("A", "https://a.com", 10)
+    let b = s.open("B", "https://b.com", 10)
+    assert a == 1
+    assert b == 2
+    assert s.selected == b
+    assert s.activate(a, 12)
+    assert s.selected == a
+    assert s.navigate(b, "example.com/docs", "", 13)
+    assert s.tabs[1].url == "https://example.com/docs"
+    assert s.tabs[1].state == TabState.Active
+}
+
+test "normalize_url handles urls, hosts and searches" {
+    assert normalize_url("https://example.com/a") == "https://example.com/a"
+    assert normalize_url("example.com") == "https://example.com"
+    assert normalize_url("how to learn blood") == "https://www.google.com/search?q=how+to+learn+blood"
+    assert normalize_url("about:blank") == "about:blank"
+}
+
+test "soft sleep respects timer, pinned, media, busy, dirty" {
+    let s = BrowserState.new()
+    let active = s.open("A", "https://a.com", 0)
+    let idle = s.open("B", "https://b.com", 0)
+    let pinned = s.open("P", "https://p.com", 0)
+    let media = s.open("M", "https://m.com", 0)
+    let busy = s.open("U", "https://u.com", 0)
+    let dirty = s.open("D", "https://d.com", 0)
+    assert s.set_protection(pinned, true, false, false, false)
+    assert s.set_protection(media, false, true, false, false)
+    assert s.set_protection(busy, false, false, true, false)
+    assert s.set_protection(dirty, false, false, false, true)
+    assert s.activate(active, 0)
+    assert s.soft_sleep_due(59).is_empty()
+    let due = s.soft_sleep_due(60)
+    assert due.len() == 1
+    assert due[0] == idle
+    assert s.tabs[1].state == TabState.SoftSleep
+    assert s.wake(idle, 61)
+    assert s.tabs[1].state == TabState.Active
+}
+
+test "pressure plan uses LRU and skips protected tabs" {
+    let s = BrowserState.new()
+    let a = s.open("A", "https://a.com", 1)
+    let b = s.open("B", "https://b.com", 2)
+    let c = s.open("C", "https://c.com", 3)
+    let d = s.open("D", "https://d.com", 4)
+    assert s.set_protection(a, true, false, false, false)
+    assert s.activate(c, 10)
+    assert s.pressure_plan(50).is_empty()
+    let plan = s.pressure_plan(4)
+    assert plan.len() == 2
+    assert plan[0] == b
+    assert plan[1] == d
+    assert s.apply_pressure(4).len() == 2
+}
+
+test "agent group close never removes user tabs" {
+    let s = BrowserState.new()
+    let user = s.open("User", "https://user.com", 1)
+    let a1 = s.open_grouped("A1", "https://a1.com", 2, true, "agent-1")
+    let a2 = s.open_grouped("A2", "https://a2.com", 3, true, "agent-1")
+    let other = s.open_grouped("B1", "https://b1.com", 4, true, "agent-2")
+    let removed = s.close_agent_group("agent-1")
+    assert removed == 2
+    assert s.find_index(a1).is_none()
+    assert s.find_index(a2).is_none()
+    assert s.find_index(user).is_some()
+    assert s.find_index(other).is_some()
+}

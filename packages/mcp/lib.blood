@@ -1,0 +1,9 @@
+namespace browser.mcp
+
+pub fn greet() -> str {
+    "hello from browser.mcp\n"
+}
+
+test "greets" {
+    assert greet() == "hello from browser.mcp\n"
+}

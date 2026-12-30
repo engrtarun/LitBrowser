@@ -1,0 +1,231 @@
+namespace browser
+
+pub const SOFT_SLEEP_SECONDS: u64 = 60
+pub const LOW_MEMORY_PERCENT: u64 = 8
+
+@derive(Copy, Eq, std.Json) pub enum TabState { Active, Hidden, SoftSleep, Discarded }
+
+@derive(std.Json) pub struct Tab {
+    pub id: u64
+    pub title: str
+    pub url: str
+    pub state: TabState
+    pub pinned: bool
+    pub media: bool
+    pub busy: bool
+    pub dirty: bool
+    pub agent: bool
+    pub group: str
+    pub last_used: u64
+}
+
+@derive(std.Json) pub struct BrowserState {
+    pub tabs: Vec<Tab>
+    pub next_id: u64
+    pub selected: u64
+    pub private_mode: bool
+}
+
+pub fn BrowserState.new() -> BrowserState {
+    BrowserState { tabs: Vec.new(), next_id: 1, selected: 0, private_mode: false }
+}
+
+pub fn Tab.is_protected(t: Tab) -> bool {
+    t.pinned || t.media || t.busy || t.dirty
+}
+
+pub fn Tab.can_suspend(t: Tab) -> bool {
+    t.state == TabState.Hidden && !t.is_protected()
+}
+
+pub fn BrowserState.find_index(s: BrowserState, id: u64) -> Option<u64> {
+    for i in 0..s.tabs.len() {
+        if s.tabs[i].id == id { return .Some(i) }
+    }
+    .None
+}
+
+pub fn BrowserState.open(mut s: BrowserState, title: str, url: str, now: u64) -> u64 {
+    s.open_grouped(title, url, now, false, "")
+}
+
+pub fn BrowserState.open_grouped(mut s: BrowserState, title: str, url: str, now: u64, agent: bool, group: str) -> u64 {
+    for t in mut s.tabs {
+        if t.state == TabState.Active { t.state = TabState.Hidden }
+    }
+    let id = s.next_id
+    s.next_id = s.next_id + 1
+    s.tabs.push(Tab { id: id, title: title.clone(), url: url.clone(), state: TabState.Active,
+        pinned: false, media: false, busy: false, dirty: false, agent: agent,
+        group: group.clone(), last_used: now })
+    s.selected = id
+    if agent { s.private_mode = false }
+    id
+}
+
+pub fn BrowserState.activate(mut s: BrowserState, id: u64, now: u64) -> bool {
+    let .Some(idx) = s.find_index(id) else { return false }
+    for t in mut s.tabs {
+        t.state = if t.id == id { TabState.Active } else { TabState.Hidden }
+    }
+    s.tabs[idx].last_used = now
+    s.selected = id
+    true
+}
+
+pub fn BrowserState.navigate(mut s: BrowserState, id: u64, url: str, title: str, now: u64) -> bool {
+    let .Some(idx) = s.find_index(id) else { return false }
+    let clean = normalize_url(url)
+    if idx >= s.tabs.len() { return false }
+    for t in mut s.tabs {
+        t.state = if t.id == id { TabState.Active } else { TabState.Hidden }
+    }
+    s.tabs[idx].url = clean.clone()
+    s.tabs[idx].title = if title.is_empty() { clean } else { title.clone() }
+    s.tabs[idx].last_used = now
+    s.selected = id
+    true
+}
+
+pub fn BrowserState.close(mut s: BrowserState, id: u64) -> bool {
+    let .Some(idx) = s.find_index(id) else { return false }
+    let rest = Vec.new<Tab>()
+    for i in 0..s.tabs.len() {
+        if i != idx { rest.push(s.tabs[i].clone()) }
+    }
+    s.tabs = rest
+    if s.selected == id {
+        s.selected = 0
+        if s.tabs.len() > 0 {
+            let n = s.tabs.len() - 1
+            s.tabs[n].state = TabState.Active
+            s.selected = s.tabs[n].id
+        }
+    }
+    true
+}
+
+pub fn BrowserState.close_agent_group(mut s: BrowserState, group: str) -> u64 {
+    let removed: u64 = 0
+    let i: u64 = 0
+    while i < s.tabs.len() {
+        if s.tabs[i].group == group && s.tabs[i].agent {
+            let id = s.tabs[i].id
+            if s.close(id) { removed = removed + 1 }
+        } else {
+            i = i + 1
+        }
+    }
+    removed
+}
+
+pub fn BrowserState.set_protection(mut s: BrowserState, id: u64, pinned: bool, media: bool, busy: bool, dirty: bool) -> bool {
+    let .Some(idx) = s.find_index(id) else { return false }
+    s.tabs[idx].pinned = pinned
+    s.tabs[idx].media = media
+    s.tabs[idx].busy = busy
+    s.tabs[idx].dirty = dirty
+    true
+}
+
+pub fn BrowserState.soft_sleep_due(mut s: BrowserState, now: u64) -> Vec<u64> {
+    let ids = Vec.new<u64>()
+    for t in mut s.tabs {
+        if t.can_suspend() && now >= t.last_used + SOFT_SLEEP_SECONDS {
+            t.state = TabState.SoftSleep
+            ids.push(t.id)
+        }
+    }
+    ids
+}
+
+pub fn BrowserState.wake(mut s: BrowserState, id: u64, now: u64) -> bool {
+    let .Some(idx) = s.find_index(id) else { return false }
+    if s.tabs[idx].state != TabState.SoftSleep { return false }
+    s.activate(id, now)
+}
+
+pub fn BrowserState.reclaimable_lru(s: BrowserState) -> Vec<u64> {
+    let ids = Vec.new<u64>()
+    for t in s.tabs {
+        if !t.is_protected() && (t.state == TabState.Hidden || t.state == TabState.SoftSleep) {
+            ids.push(t.id)
+        }
+    }
+    // insertion sort: oldest last_used first
+    let i: u64 = 1
+    while i < ids.len() {
+        let key = ids[i]
+        let key_time = s.tabs[match s.find_index(key) { .Some(i) => i, .None => 0 }].last_used
+        let j = i
+        while j > 0 {
+            let prev = ids[j - 1]
+            if s.tabs[match s.find_index(prev) { .Some(i) => i, .None => 0 }].last_used <= key_time { break }
+            ids[j] = prev
+            j = j - 1
+        }
+        ids[j] = key
+        i = i + 1
+    }
+    ids
+}
+
+pub fn BrowserState.pressure_plan(mut s: BrowserState, free_percent: u64) -> Vec<u64> {
+    let out = Vec.new<u64>()
+    if free_percent >= LOW_MEMORY_PERCENT { return out }
+    let candidates = s.reclaimable_lru()
+    let pct = free_percent
+    for id in candidates {
+        out.push(id)
+        pct = pct + 2
+        if pct >= LOW_MEMORY_PERCENT { break }
+    }
+    out
+}
+
+pub fn BrowserState.apply_pressure(mut s: BrowserState, free_percent: u64) -> Vec<u64> {
+    let ids = s.pressure_plan(free_percent)
+    for id in ids {
+        if s.find_index(id) is .Some(idx) {
+            s.tabs[idx].state = TabState.Discarded
+            if s.selected == id {
+                s.selected = 0
+                s.tabs[idx].state = TabState.Hidden
+            }
+        }
+    }
+    ids
+}
+
+pub fn normalize_url(input: str) -> str {
+    let s = input.trim()
+    if s.len() == 0 { return "https://www.google.com/search?q=" }
+    let has_scheme = s.contains("://")
+    if has_scheme { return s.clone() }
+    if s.starts_with("about:") || s.starts_with("file:") { return s.clone() }
+    // Treat a dot without whitespace as a hostname.
+    let has_space = false
+    for ch in s.chars() { if ch == 32 || ch == 9 { has_space = true } }
+    if !has_space {
+        let has_dot = false
+        for ch in s.chars() { if ch == 46 { has_dot = true } }
+        if has_dot || s.starts_with("localhost") {
+            return "https://${s}"
+        }
+    }
+    let q = s.replace(" ", "+")
+    "https://www.google.com/search?q=${q}"
+}
+
+pub fn BrowserState.to_json(s: BrowserState) -> str {
+    std.json.encode(s)
+}
+
+pub fn TabState.label(ts: TabState) -> str {
+    match ts {
+        TabState.Active => "active",
+        TabState.Hidden => "hidden",
+        TabState.SoftSleep => "soft-sleep",
+        TabState.Discarded => "discarded",
+    }
+}

@@ -1,0 +1,118 @@
+namespace lit
+
+enum Msg {
+    Changed(str)
+    Go
+    NewTab
+    CloseSelected
+    SleepIdle
+    WakeSelected
+    PinSelected
+}
+
+struct AppState {
+    tabs: browser.BrowserState
+    address: str
+    status: str
+}
+
+fn now_secs() -> u64 {
+    std.perf.now_ns() / 1_000_000_000
+}
+
+fn draw(s: AppState, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let root = v.style(ui.Style { bg: .Some(t.bg), pad: ui.Insets.all(14.0) })
+    let bar = v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(8.0), radius: 8.0, border: .Some(t.border) })
+    let title_style = v.style(ui.Style { color: .Some(t.accent) })
+    let muted = v.style(ui.Style { color: .Some(t.muted) })
+    v.col("root", ui.Box { h: .Fill, gap: 10.0, style: root }) { mut v =>
+        v.text("brand", "LIT Browser  //  fast. private. agent-ready.", title_style)
+        v.row("toolbar", ui.Box { gap: 8.0, style: bar }) { mut v =>
+            v.field("address", "Address or search", s.address, ui.FieldSpec {}, |move text| Msg.Changed(text))
+            v.button("go", "Go", Msg.Go)
+            v.button("new", "New Tab", Msg.NewTab)
+            v.button("close", "Close", Msg.CloseSelected)
+            v.button("sleep", "Sleep idle", Msg.SleepIdle)
+            v.button("wake", "Wake", Msg.WakeSelected)
+        }
+        v.text("status", s.status, muted)
+        v.col("tabs", ui.Box { h: .Fill, gap: 6.0, style: bar }) { mut v =>
+            v.text("tabs_head", "TABS", muted)
+            let n = s.tabs.tabs.len()
+            if n == 0 {
+                v.text("empty", "No tabs yet. Type a URL and press Go.", muted)
+            }
+            for i in 0..n {
+                let tab = s.tabs.tabs[i]
+                let marker = if tab.id == s.tabs.selected { ">" } else { " " }
+                let tag = if tab.agent { "[agent]" } else if tab.pinned { "[pinned]" } else { "" }
+                let line = "${marker} #${tab.id} ${tag} ${tab.title}  -  ${tab.state.label()}"
+                v.text("tab_${tab.id}", line, ui.StyleId.none())
+            }
+        }
+    }
+}
+
+fn on(mut s: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        Msg.Changed(text) => { s.address = text; s.status = "Ready to navigate." }
+        Msg.Go => {
+            let url = browser.normalize_url(s.address)
+            if s.tabs.tabs.len() == 0 || s.tabs.selected == 0 {
+                let id = s.tabs.open(url.clone(), url.clone(), now_secs())
+                s.status = "Opened tab #${id}: ${url}"
+            } else if s.tabs.navigate(s.tabs.selected, s.address, "", now_secs()) {
+                s.status = "Navigated to ${url}"
+            }
+            s.address = url
+        }
+        Msg.NewTab => {
+            let id = s.tabs.open("New Tab", "https://www.google.com", now_secs())
+            s.address = "https://www.google.com"
+            s.status = "New tab #${id}. Type a URL and press Go."
+        }
+        Msg.CloseSelected => {
+            let id = s.tabs.selected
+            if s.tabs.close(id) { s.status = "Closed tab #${id}." }
+        }
+        Msg.SleepIdle => {
+            let ids = s.tabs.soft_sleep_due(now_secs() + browser.SOFT_SLEEP_SECONDS)
+            s.status = "Soft-suspended ${ids.len()} idle tab(s)."
+        }
+        Msg.WakeSelected => {
+            if s.tabs.wake(s.tabs.selected, now_secs()) { s.status = "Woke selected tab." }
+            else { s.status = "Selected tab is already awake." }
+        }
+        Msg.PinSelected => {
+            let selected = s.tabs.selected
+            if s.tabs.find_index(selected) is .Some(idx) {
+                let p = !s.tabs.tabs[idx].pinned
+                let _ = s.tabs.set_protection(selected, p, s.tabs.tabs[idx].media, s.tabs.tabs[idx].busy, s.tabs.tabs[idx].dirty)
+                s.status = if p { "Pinned selected tab." } else { "Unpinned selected tab." }
+            }
+        }
+    }
+    move cmds
+}
+
+pub fn main() -> u8 {
+    let state = AppState {
+        tabs: browser.BrowserState.new()
+        address: "https://www.google.com"
+        status: "LIT Browser ready. Local session only."
+    }
+    let _ = state.tabs.open("Start", "about:start", now_secs())
+    provide { ui.WindowHost } {
+        ui.app.run("LIT Browser", 980.0, 640.0, mut state, draw, on)
+    }
+}
+
+test "address bar state machine" {
+    let s = AppState { tabs: browser.BrowserState.new(), address: "example.com", status: "" }
+    // Pure state checks only; UI callback tests live in ui package.
+    assert browser.normalize_url(s.address) == "https://example.com"
+    let id = s.tabs.open("Example", "https://example.com", 1)
+    assert id == 1
+    assert s.tabs.selected == 1
+}
