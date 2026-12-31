@@ -12,6 +12,10 @@ enum Msg {
     SleepIdle
     WakeSelected
     PinSelected
+    ToggleEngineMenu
+    CloseEngineMenu
+    RevertAddress
+    PickEngine(u64)
 }
 
 struct AppState {
@@ -24,6 +28,9 @@ struct AppState {
     ctx: u64
     fp_nav: u64
     fp_fit: u64
+    fp_vis: u64
+    engine: u64
+    engine_menu: bool
 }
 
 fn now_secs() -> u64 {
@@ -32,16 +39,179 @@ fn now_secs() -> u64 {
 
 /// Navigation boundary: normalize the address bar text, then only allow safe schemes.
 fn navigation_target(address: str) -> str {
-    let url = browser.normalize_url(address)
+    navigation_target_for(address, 0u64)
+}
+
+/// Firefox-style navigation boundary: URL-like input navigates, anything else searches
+/// with the selected engine. Unsafe schemes are never navigated; they become search text.
+fn navigation_target_for(address: str, engine: u64) -> str {
+    let url = browser.normalize_url_for(address, engine)
+    if url.len() == 0u64 { return "" }
     if browser.is_allowed_url(url) { url } else { "about:blank" }
 }
 
+/// Blank internal documents show an empty address bar, as in Firefox.
+fn display_address(url: str) -> str {
+    if url == "about:blank" { "" } else { url.clone() }
+}
+
+priv const TAU: f32 = 6.2831853
+
+fn pnt(x: f32, y: f32) -> ui.canvas.Pt {
+    ui.canvas.Pt.new(x, y)
+}
+
+fn ink(hex: u32) -> ui.Color {
+    ui.Color.from_rgb(hex, 1.0)
+}
+
+/// Strokes a line; `layers` parallel 1pt strokes fake a thicker vector stroke.
+fn thick_line(mut c: ui.canvas.Ctx, x0: f32, y0: f32, x1: f32, y1: f32, col: ui.Color, layers: u64) {
+    let dx = x1 - x0
+    let dy = y1 - y0
+    let len = std.f32.sqrt(dx * dx + dy * dy)
+    let nx = if len > 0.0001 { -dy / len } else { 0.0 }
+    let ny = if len > 0.0001 { dx / len } else { 0.0 }
+    if layers <= 1u64 {
+        c.line(pnt(x0, y0), pnt(x1, y1), ui.canvas.StrokeStyle.plain(col))
+        return
+    }
+    let span: f32 = (layers.to_f32() - 1.0) * 0.55
+    for k in 0..layers {
+        let off: f32 = k.to_f32() * 0.55 - span * 0.5
+        c.line(pnt(x0 + nx * off, y0 + ny * off), pnt(x1 + nx * off, y1 + ny * off), ui.canvas.StrokeStyle.plain(col))
+    }
+}
+
+fn thick_arc(mut c: ui.canvas.Ctx, cx: f32, cy: f32, r: f32, a0: f32, a1: f32, col: ui.Color, layers: u64) {
+    let span: f32 = (layers.to_f32() - 1.0) * 0.55
+    for k in 0..layers {
+        let off: f32 = k.to_f32() * 0.55 - span * 0.5
+        c.arc(pnt(cx, cy), r + off, a0, a1, ui.canvas.StrokeStyle.plain(col))
+    }
+}
+
+fn thick_quad(mut c: ui.canvas.Ctx, x0: f32, y0: f32, cx: f32, cy: f32, x1: f32, y1: f32, col: ui.Color, layers: u64) {
+    let span: f32 = (layers.to_f32() - 1.0) * 0.55
+    for k in 0..layers {
+        let off: f32 = k.to_f32() * 0.55 - span * 0.5
+        c.quad_bezier(pnt(x0, y0 + off), pnt(cx, cy + off), pnt(x1, y1 + off), ui.canvas.StrokeStyle.plain(col))
+    }
+}
+
+fn disc(mut c: ui.canvas.Ctx, cx: f32, cy: f32, r: f32, col: ui.Color) {
+    let n = 20u64
+    for k in 0..n {
+        let a0 = TAU * k.to_f32() / n.to_f32()
+        let a1 = TAU * (k + 1u64).to_f32() / n.to_f32()
+        c.tri_solid(pnt(cx, cy), pnt(cx + std.f32.cos(a0) * r, cy + std.f32.sin(a0) * r), pnt(cx + std.f32.cos(a1) * r, cy + std.f32.sin(a1) * r), col, 0u32)
+    }
+}
+
+/// Vector brand-ish mark for the built-in engine at index `idx`, drawn in a 16x16 box.
+fn paint_engine(mut c: ui.canvas.Ctx, idx: u64) {
+    if idx == 1u64 {
+        // Bing: teal lowercase b ribbon.
+        let teal = ink(0x008373)
+        thick_line(mut c, 5.0, 2.2, 5.0, 12.4, teal, 4u64)
+        thick_arc(mut c, 8.2, 11.2, 3.4, -1.15, 3.5, teal, 3u64)
+        return
+    }
+    if idx == 2u64 {
+        // DuckDuckGo: duck on orange-red disc.
+        disc(mut c, 8.0, 8.0, 7.2, ink(0xDE5837))
+        disc(mut c, 8.0, 10.9, 3.9, ink(0xFFFFFF))
+        disc(mut c, 8.2, 6.2, 2.9, ink(0xFFFFFF))
+        c.tri_solid(pnt(5.5, 5.9), pnt(1.8, 6.8), pnt(5.7, 7.6), ink(0xF4B400), 0u32)
+        disc(mut c, 9.0, 5.7, 0.75, ink(0x2B2A33))
+        return
+    }
+    if idx == 3u64 {
+        // Perplexity: teal hexagon with inner diagonals.
+        let teal = ink(0x20808D)
+        let pts = [pnt(8.0, 1.9), pnt(13.4, 5.1), pnt(13.4, 10.9), pnt(8.0, 14.1), pnt(2.6, 10.9), pnt(2.6, 5.1), pnt(8.0, 1.9)]
+        for k in 0..6u64 {
+            thick_line(mut c, pts[k].x, pts[k].y, pts[k + 1u64].x, pts[k + 1u64].y, teal, 2u64)
+        }
+        thick_line(mut c, 8.0, 1.9, 8.0, 14.1, teal, 2u64)
+        thick_line(mut c, 8.0, 8.0, 13.4, 5.1, teal, 2u64)
+        return
+    }
+    if idx == 4u64 {
+        // Wikipedia: black W on white disc.
+        disc(mut c, 8.0, 8.0, 7.0, ink(0xF8F9FA))
+        let black = ink(0x111111)
+        thick_line(mut c, 2.6, 5.2, 5.0, 10.8, black, 2u64)
+        thick_line(mut c, 5.0, 10.8, 8.0, 5.8, black, 2u64)
+        thick_line(mut c, 8.0, 5.8, 11.0, 10.8, black, 2u64)
+        thick_line(mut c, 11.0, 10.8, 13.4, 5.2, black, 2u64)
+        return
+    }
+    if idx == 5u64 {
+        // Brave: orange faceted shield.
+        c.tri_solid(pnt(8.0, 1.6), pnt(14.6, 5.0), pnt(12.8, 12.2), ink(0xFB542B), 0u32)
+        c.tri_solid(pnt(8.0, 1.6), pnt(1.4, 5.0), pnt(3.2, 12.2), ink(0xE03E1A), 0u32)
+        c.tri_solid(pnt(3.2, 12.2), pnt(12.8, 12.2), pnt(8.0, 14.8), ink(0xC7371A), 0u32)
+        c.tri_solid(pnt(8.0, 4.4), pnt(11.2, 7.0), pnt(8.0, 11.6), ink(0xFF7A45), 0u32)
+        c.tri_solid(pnt(8.0, 4.4), pnt(4.8, 7.0), pnt(8.0, 11.6), ink(0xFF9A6B), 0u32)
+        return
+    }
+    if idx == 6u64 {
+        // Yahoo: purple Y with exclamation.
+        let purple = ink(0x6001D2)
+        thick_line(mut c, 2.4, 2.4, 7.4, 8.2, purple, 3u64)
+        thick_line(mut c, 13.6, 2.4, 8.6, 8.2, purple, 3u64)
+        thick_line(mut c, 8.0, 8.0, 8.0, 12.8, purple, 3u64)
+        thick_line(mut c, 13.2, 9.6, 13.0, 11.8, purple, 3u64)
+        disc(mut c, 12.9, 13.6, 0.95, purple)
+        return
+    }
+    if idx == 7u64 {
+        // Amazon: dark a and orange smile arrow.
+        let dark = ink(0x232F3E)
+        thick_arc(mut c, 7.2, 7.0, 2.9, 0.5, 5.9, dark, 3u64)
+        thick_line(mut c, 10.1, 4.2, 10.1, 9.8, dark, 3u64)
+        let orange = ink(0xFF9900)
+        thick_quad(mut c, 2.2, 11.2, 7.4, 15.2, 13.2, 11.6, orange, 3u64)
+        c.tri_solid(pnt(13.8, 11.3), pnt(11.9, 10.9), pnt(13.4, 13.1), orange, 0u32)
+        return
+    }
+    if idx == 8u64 {
+        // Ecosia: white tree on green disc.
+        disc(mut c, 8.0, 8.0, 7.0, ink(0x008055))
+        let white = ink(0xFFFFFF)
+        c.tri_solid(pnt(8.0, 2.8), pnt(4.4, 8.2), pnt(11.6, 8.2), white, 0u32)
+        c.tri_solid(pnt(8.0, 5.6), pnt(3.2, 11.6), pnt(12.8, 11.6), white, 0u32)
+        thick_line(mut c, 8.0, 11.4, 8.0, 14.2, white, 3u64)
+        return
+    }
+    if idx == 9u64 {
+        // Startpage: white magnifier on blue disc.
+        disc(mut c, 8.0, 8.0, 7.0, ink(0x2F6FDE))
+        let white = ink(0xFFFFFF)
+        thick_arc(mut c, 6.8, 6.8, 2.9, 0.0, 6.0, white, 2u64)
+        thick_line(mut c, 8.9, 8.9, 11.6, 11.6, white, 2u64)
+        return
+    }
+    // Google: four-color G with blue bar.
+    let blue = ink(0x4285F4)
+    thick_arc(mut c, 8.0, 8.0, 5.4, -2.443, -0.785, ink(0xEA4335), 3u64)
+    thick_arc(mut c, 8.0, 8.0, 5.4, -0.785, 0.524, blue, 3u64)
+    thick_arc(mut c, 8.0, 8.0, 5.4, 0.524, 2.443, ink(0x34A853), 3u64)
+    thick_arc(mut c, 8.0, 8.0, 5.4, 2.443, 3.84, ink(0xFBBC05), 3u64)
+    thick_line(mut c, 8.0, 8.2, 13.3, 8.2, blue, 3u64)
+}
+
 fn draw(s: AppState, mut v: ui.View<Msg>) needs { EngineHost } {
-    let _ = engine_fit(s.fp_fit, s.ctx, 86u32, 30u32)
+    // Shrink the web view below the picker while the engine menu is open.
+    let fit_top = if s.engine_menu { 478u32 } else { 86u32 }
+    let _ = engine_fit(s.fp_fit, s.ctx, fit_top, 30u32)
+    let theme = ui.tokens.Theme.Dark
     // Firefox-like dark chrome palette.
     let c_bg = ui.Color.from_rgb(0x1C1B22, 1.0)
     let c_chrome = ui.Color.from_rgb(0x2B2A33, 1.0)
     let c_surface = ui.Color.from_rgb(0x42414D, 1.0)
+    let c_urlbar = ui.Color.from_rgb(0x3A3944, 1.0)
     let c_border = ui.Color.from_rgb(0x52525E, 1.0)
     let c_text = ui.Color.from_rgb(0xFBFBFE, 1.0)
     let c_muted = ui.Color.from_rgb(0xBFBFC9, 1.0)
@@ -53,14 +223,23 @@ fn draw(s: AppState, mut v: ui.View<Msg>) needs { EngineHost } {
     let f_body = ui.Font.sized(13.0, 0u8)
     let f_head = ui.Font.sized(26.0, 1u8)
 
+    let eng = browser.engine_at(s.engine)
+    let placeholder = "Search with ${eng.name} or enter address"
+    let secure = false
+    if s.tabs.find_index(s.tabs.selected) is .Some(idx) {
+        if s.tabs.tabs[idx].url.starts_with("https://") { secure = true }
+    }
+
     let root_s = v.style(ui.Style { bg: .Some(c_bg) })
-    let strip_s = v.style(ui.Style { bg: .Some(c_chrome), pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 0.0 } })
+    let strip_s = v.style(ui.Style { bg: .Some(c_bg), pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 0.0 } })
     let tab_active_s = v.style(ui.Style { bg: .Some(c_chrome), color: .Some(c_text), font: f_body, radius: 8.0, pad: ui.Insets.xy(12.0, 7.0), border_w: 1.0, border: .Some(c_border) })
-    let tab_idle_s = v.style(ui.Style { bg: .None, hover_bg: .Some(c_surface), color: .Some(c_muted), hover_color: .Some(c_text), font: f_body, radius: 8.0, pad: ui.Insets.xy(12.0, 7.0) })
-    let icon_s = v.style(ui.Style { bg: .Some(c_chrome), hover_bg: .Some(c_surface), color: .Some(c_text), hover_color: .Some(c_text), font: f_body, radius: 8.0, pad: ui.Insets.xy(10.0, 6.0) })
-    let nav_s = v.style(ui.Style { bg: .Some(c_bg), pad: ui.Insets { left: 8.0, top: 8.0, right: 8.0, bottom: 8.0 } })
-    let addr_wrap_s = v.style(ui.Style { bg: .Some(c_chrome), border: .Some(c_border), border_w: 1.0, radius: 18.0, pad: ui.Insets.xy(12.0, 2.0) })
-    let go_s = v.style(ui.Style { bg: .Some(c_accent), hover_bg: .Some(c_accent_hover), color: .Some(c_text), font: f_body, radius: 8.0, pad: ui.Insets.xy(14.0, 6.0) })
+    let tab_idle_s = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(c_surface), color: .Some(c_muted), hover_color: .Some(c_text), font: f_body, radius: 8.0, pad: ui.Insets.xy(12.0, 7.0) })
+    let tabx_s = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(c_surface), color: .Some(c_muted), hover_color: .Some(c_text), font: f_body, radius: 6.0, pad: ui.Insets.xy(8.0, 7.0) })
+    let toolbar_s = v.style(ui.Style { bg: .Some(c_chrome), pad: ui.Insets { left: 8.0, top: 7.0, right: 8.0, bottom: 7.0 } })
+    let urlbar_s = v.style(ui.Style { bg: .Some(c_urlbar), border: .Some(c_border), border_w: 1.0, radius: 17.0, pad: ui.Insets { left: 4.0, top: 0.0, right: 2.0, bottom: 0.0 } })
+    let engine_btn_s = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(c_border), pressed_bg: .Some(c_border), radius: 13.0 })
+    let field_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(c_text), font: f_body, pad: ui.Insets.xy(4.0, 0.0) })
+    let go_s = v.style(ui.Style { bg: .Some(c_accent), hover_bg: .Some(c_accent_hover), pressed_bg: .Some(c_accent_hover), radius: 12.0 })
     let stage_s = v.style(ui.Style { bg: .Some(c_bg), pad: ui.Insets.all(24.0) })
     let card_s = v.style(ui.Style { bg: .Some(c_chrome), border: .Some(c_border), border_w: 1.0, radius: 12.0, pad: ui.Insets.all(24.0) })
     let head_s = v.style(ui.Style { color: .Some(c_text), font: f_head })
@@ -68,43 +247,94 @@ fn draw(s: AppState, mut v: ui.View<Msg>) needs { EngineHost } {
     let link_s = v.style(ui.Style { color: .Some(c_link), font: f_body })
     let status_s = v.style(ui.Style { color: .Some(c_muted), font: f_small })
     let statusbar_s = v.style(ui.Style { bg: .Some(c_chrome), pad: ui.Insets { left: 12.0, top: 4.0, right: 8.0, bottom: 4.0 } })
+    let overlay_pad_s = v.style(ui.Style { pad: ui.Insets { left: 8.0, top: 0.0, right: 0.0, bottom: 0.0 } })
+    let menu_stage_s = v.style(ui.Style { bg: .Some(c_bg), pad: ui.Insets.zero() })
+    let menu_anchor_s = v.style(ui.Style { bg: .Some(c_bg), pad: ui.Insets { left: 112.0, top: 8.0, right: 0.0, bottom: 0.0 } })
+    let menu_backdrop_s = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
+    let menu_panel_s = v.style(ui.Style { bg: .Some(c_surface), border: .Some(c_border), border_w: 1.0, radius: 10.0, pad: ui.Insets.all(5.0), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.35 })
+    let menu_hdr_s = v.style(ui.Style { color: .Some(c_muted), font: f_small, pad: ui.Insets { left: 10.0, top: 6.0, right: 8.0, bottom: 4.0 } })
+    let row_s = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(c_border), pressed_bg: .Some(c_border), color: .Some(c_text), font: f_body, radius: 6.0, pad: ui.Insets { left: 34.0, top: 7.0, right: 10.0, bottom: 9.0 } })
+    let row_sel_s = v.style(ui.Style { bg: .Some(c_chrome), hover_bg: .Some(c_border), pressed_bg: .Some(c_border), color: .Some(c_text), font: f_body, radius: 6.0, pad: ui.Insets { left: 34.0, top: 7.0, right: 10.0, bottom: 9.0 } })
 
     v.col("root", ui.Box { h: .Fill, w: .Fill, gap: 0.0, style: root_s }) { mut v =>
+        v.key(.Enter, ui.Mods {}, Msg.Go)
+        v.key(.Escape, ui.Mods {}, if s.engine_menu { Msg.CloseEngineMenu } else { Msg.RevertAddress })
         // Tab strip: tabs, close buttons, new-tab plus.
         v.row("tabstrip", ui.Box { h: .Hug, w: .Fill, gap: 4.0, align: .End, style: strip_s }) { mut v =>
             let n = s.tabs.tabs.len()
             for i in 0..n {
                 let tab = s.tabs.tabs[i]
                 let ts = if tab.id == s.tabs.selected { tab_active_s } else { tab_idle_s }
-                let marker = if tab.agent { "◈ " } else if tab.pinned { "• " } else { "" }
+                let marker = if tab.agent { "? " } else if tab.pinned { " " } else { "" }
                 let label = "${marker}${tab.title}"
                 v.button_box("tab_${tab.id}", label, ui.Sizing.hug(), ui.Sizing.fixed(32.0), ts, Msg.SelectTab(tab.id))
-                v.button_box("tabx_${tab.id}", "×", ui.Sizing.hug(), ui.Sizing.fixed(26.0), icon_s, Msg.CloseTab(tab.id))
+                v.button_box("tabx_${tab.id}", "x", ui.Sizing.hug(), ui.Sizing.fixed(32.0), tabx_s, Msg.CloseTab(tab.id))
             }
-            v.button_box("newtab", "+", ui.Sizing.hug(), ui.Sizing.fixed(32.0), icon_s, Msg.NewTab)
+            ui.kit.icon_button(mut v, "newtab", "New tab", "plus", .Sm, .Ghost, theme, Msg.NewTab)
         }
-        // Navigation toolbar: back / forward / reload, pill address bar, Go.
-        v.row("toolbar", ui.Box { h: .Hug, w: .Fill, gap: 6.0, align: .Center, style: nav_s }) { mut v =>
-            v.button_box("back", "←", ui.Sizing.hug(), ui.Sizing.fixed(32.0), icon_s, Msg.Back)
-            v.button_box("fwd", "→", ui.Sizing.hug(), ui.Sizing.fixed(32.0), icon_s, Msg.Forward)
-            v.button_box("reload", "↻", ui.Sizing.hug(), ui.Sizing.fixed(32.0), icon_s, Msg.Reload)
-            v.row("addrw", ui.Box { w: .Fill, h: .Hug, gap: 4.0, align: .Center, style: addr_wrap_s }) { mut v =>
-                v.field("address", "Search or enter address", s.address, ui.FieldSpec {}, |move text| Msg.Changed(text))
-            }
-            v.button_box("go", "Go", ui.Sizing.hug(), ui.Sizing.fixed(32.0), go_s, Msg.Go)
-        }
-        // Content stage (engine view mounts here once engine integration lands).
-        v.col("stage", ui.Box { h: .Fill, w: .Fill, gap: 12.0, style: stage_s }) { mut v =>
-            v.col("card", ui.Box { h: .Hug, w: .Fill, gap: 6.0, style: card_s }) { mut v =>
-                v.text("brand", "LIT Browser", head_s)
-                v.text("tagline", "Fast. Private. Agent-ready.", body_s)
-                if s.tabs.find_index(s.tabs.selected) is .Some(idx) {
-                    let tab = s.tabs.tabs[idx]
-                    v.text("page_title", tab.title, link_s)
-                    v.text("page_url", tab.url, body_s)
-                    v.text("page_meta", "Tab #${tab.id}  ·  ${tab.state.label()}  ·  pinned: ${tab.pinned}  ·  agent: ${tab.agent}", body_s)
+        // Navigation toolbar: back / forward / reload icon buttons, Firefox-style pill address bar.
+        v.row("toolbar", ui.Box { h: .Hug, w: .Fill, gap: 4.0, align: .Center, style: toolbar_s }) { mut v =>
+            ui.kit.icon_button(mut v, "back", "Back", "arrow.left", .Md, .Ghost, theme, Msg.Back)
+            ui.kit.icon_button(mut v, "fwd", "Forward", "arrow.right", .Md, .Ghost, theme, Msg.Forward)
+            ui.kit.icon_button(mut v, "reload", "Reload", "arrow.clockwise", .Md, .Ghost, theme, Msg.Reload)
+            v.row("addrw", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, gap: 2.0, align: .Center, style: urlbar_s }) { mut v =>
+                v.stack("engine_btn", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 } }) { mut v =>
+                    v.button_box("hit", "", ui.Sizing.fill(), ui.Sizing.fill(), engine_btn_s, Msg.ToggleEngineMenu)
+                    v.row("ebody", ui.Box { w: .Fill, h: .Fill, gap: 1.0, align: .Center, justify: .Center }) { mut v =>
+                        v.canvas("icon", ui.Size { w: 16.0, h: 16.0 }, |mut c, _| paint_engine(mut c, s.engine))
+                        v.icon("chev", "chevron.down", ui.Size { w: 9.0, h: 9.0 }, ui.IconSpec { pt_size: 8.0, tint: .Color { color: c_muted } })
+                    }
+                }
+                v.field("address", placeholder, s.address, ui.FieldSpec { h: ui.Sizing.Fixed { pt: 32.0 }, style: field_st }, |move text| Msg.Changed(text))
+                if secure {
+                    v.system_symbol("site_lock", "lock.fill", 16.0, 12.0, 0u8, .Color { color: c_muted })
                 } else {
-                    v.text("no_tab", "No tab selected. Press + to open one.", body_s)
+                    v.system_symbol("site_lock", "globe", 16.0, 13.0, 0u8, .Color { color: c_muted })
+                }
+                v.stack("go_btn", ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 26.0 } }) { mut v =>
+                    v.button_box("hit", "", ui.Sizing.fill(), ui.Sizing.fill(), go_s, Msg.Go)
+                    v.col("gbody", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                        v.system_symbol("icon", "arrow.right", 14.0, 12.0, 1u8, .Color { color: c_text })
+                    }
+                }
+            }
+        }
+        // Content stage (engine view mounts here) or engine picker while the menu is open.
+        if s.engine_menu {
+            v.col("stage_menu", ui.Box { h: .Fill, w: .Fill, gap: 0.0, style: menu_anchor_s }) { mut v =>
+                v.col("engine_panel", ui.Box { w: .Fixed { pt: 330.0 }, h: .Fixed { pt: 380.0 }, gap: 0.0, style: menu_panel_s }) { mut v =>
+                        v.text("engine_hdr", "Search with:", menu_hdr_s)
+                        let cnt = browser.engine_count()
+                        for i in 0..cnt {
+                            let reng = browser.engine_at(i)
+                            let rs = if i == s.engine { row_sel_s } else { row_s }
+                            v.stack("erow_${i}", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 } }) { mut v =>
+                                v.button_box("hit", reng.name, ui.Sizing.fill(), ui.Sizing.fill(), rs, Msg.PickEngine(i))
+                                v.row("ebody", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .SpaceBetween, style: overlay_pad_s }) { mut v =>
+                                    v.canvas("icon", ui.Size { w: 16.0, h: 16.0 }, |mut c, _| paint_engine(mut c, i))
+                                    if i == s.engine {
+                                        v.icon("chk", "checkmark", ui.Size { w: 14.0, h: 14.0 }, ui.IconSpec { pt_size: 12.0, tint: .Color { color: c_text } })
+                                    } else {
+                                        v.spacer("gap", ui.Sizing.fixed(14.0), ui.Sizing.fixed(14.0))
+                                    }
+                                }
+                            }
+                        }
+                    }
+            }
+        } else {
+            v.col("stage", ui.Box { h: .Fill, w: .Fill, gap: 12.0, style: stage_s }) { mut v =>
+                v.col("card", ui.Box { h: .Hug, w: .Fill, gap: 6.0, style: card_s }) { mut v =>
+                    v.text("brand", "LIT Browser", head_s)
+                    v.text("tagline", "Fast. Private. Agent-ready.", body_s)
+                    if s.tabs.find_index(s.tabs.selected) is .Some(idx) {
+                        let tab = s.tabs.tabs[idx]
+                        v.text("page_title", tab.title, link_s)
+                        v.text("page_url", tab.url, body_s)
+                        v.text("page_meta", "Tab #${tab.id}  -  ${tab.state.label()}  -  pinned: ${tab.pinned}  -  agent: ${tab.agent}", body_s)
+                    } else {
+                        v.text("no_tab", "No tab selected. Press + to open one.", body_s)
+                    }
                 }
             }
         }
@@ -123,30 +353,33 @@ fn on(mut s: AppState, move msg: Msg, move _cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
     match msg {
         Msg.Changed(text) => { s.address = text; s.status = "Ready to navigate." }
         Msg.Go => {
-            let url = navigation_target(s.address)
-            if s.tabs.tabs.len() == 0 || s.tabs.selected == 0 {
-                let id = s.tabs.open(url.clone(), url.clone(), now_secs())
-                s.status = "Opened tab #${id}: ${url}"
-            } else if s.tabs.navigate(s.tabs.selected, url.clone(), "", now_secs()) {
-                s.status = "Navigated to ${url}"
+            let target = navigation_target_for(s.address, s.engine)
+            if target.len() > 0u64 {
+                if s.tabs.tabs.len() == 0 || s.tabs.selected == 0 {
+                    let id = s.tabs.open(display_address(target.clone()).clone(), target.clone(), now_secs())
+                    s.status = "Opened tab #${id}: ${target}"
+                } else if s.tabs.navigate(s.tabs.selected, target.clone(), "", now_secs()) {
+                    s.status = "Navigated to ${target}"
+                }
+                s.pending = target.clone()
+                s.nav_seq = s.nav_seq + 1u64
+                s.address = display_address(target)
             }
-            s.pending = url.clone()
-            s.nav_seq = s.nav_seq + 1u64
-            s.address = url
+            s.engine_menu = false
         }
         Msg.NewTab => {
-            let id = s.tabs.open("New Tab", "https://www.google.com", now_secs())
-            s.address = "https://www.google.com"
-            s.pending = "https://www.google.com"
+            let id = s.tabs.open("New Tab", "about:blank", now_secs())
+            s.address = ""
+            s.pending = "about:blank"
             s.nav_seq = s.nav_seq + 1u64
-            s.status = "New tab #${id}. Type a URL and press Go."
+            s.status = "New tab #${id}. Type a URL or search."
         }
         Msg.SelectTab(id) => {
             if s.tabs.activate(id, now_secs()) {
                 if s.tabs.find_index(id) is .Some(idx) {
-                    s.address = s.tabs.tabs[idx].url.clone()
+                    s.address = display_address(s.tabs.tabs[idx].url.clone())
+                    s.pending = s.tabs.tabs[idx].url.clone()
                 }
-                s.pending = s.address.clone()
                 s.nav_seq = s.nav_seq + 1u64
                 s.status = "Selected tab #${id}."
             }
@@ -154,9 +387,9 @@ fn on(mut s: AppState, move msg: Msg, move _cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         Msg.CloseTab(id) => {
             if s.tabs.close(id) {
                 if s.tabs.find_index(s.tabs.selected) is .Some(idx) {
-                    s.address = s.tabs.tabs[idx].url.clone()
+                    s.address = display_address(s.tabs.tabs[idx].url.clone())
+                    s.pending = s.tabs.tabs[idx].url.clone()
                 }
-                s.pending = s.address.clone()
                 s.nav_seq = s.nav_seq + 1u64
                 s.status = "Closed tab #${id}."
             }
@@ -164,7 +397,7 @@ fn on(mut s: AppState, move msg: Msg, move _cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         Msg.Back => {
             let id = s.tabs.selected
             if s.tabs.go_back(id, now_secs()) is .Some(url) {
-                s.address = url.clone()
+                s.address = display_address(url.clone())
                 s.pending = url.clone()
                 s.nav_seq = s.nav_seq + 1u64
                 s.status = "Back to ${url}"
@@ -175,7 +408,7 @@ fn on(mut s: AppState, move msg: Msg, move _cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         Msg.Forward => {
             let id = s.tabs.selected
             if s.tabs.go_forward(id, now_secs()) is .Some(url) {
-                s.address = url.clone()
+                s.address = display_address(url.clone())
                 s.pending = url.clone()
                 s.nav_seq = s.nav_seq + 1u64
                 s.status = "Forward to ${url}"
@@ -186,7 +419,7 @@ fn on(mut s: AppState, move msg: Msg, move _cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
         Msg.Reload => {
             if s.tabs.find_index(s.tabs.selected) is .Some(idx) {
                 let url = s.tabs.tabs[idx].url.clone()
-                s.address = url.clone()
+                s.address = display_address(url.clone())
                 s.pending = url.clone()
                 s.nav_seq = s.nav_seq + 1u64
                 s.status = "Reloaded ${url}"
@@ -210,6 +443,21 @@ fn on(mut s: AppState, move msg: Msg, move _cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
                 s.status = if p { "Pinned selected tab." } else { "Unpinned selected tab." }
             }
         }
+        Msg.ToggleEngineMenu => { s.engine_menu = !s.engine_menu }
+        Msg.CloseEngineMenu => { s.engine_menu = false }
+        Msg.RevertAddress => {
+            if s.tabs.find_index(s.tabs.selected) is .Some(idx) {
+                s.address = display_address(s.tabs.tabs[idx].url.clone())
+            } else {
+                s.address = ""
+            }
+            s.status = "Address reverted."
+        }
+        Msg.PickEngine(i) => {
+            s.engine = i
+            s.engine_menu = false
+            s.status = "Search engine: ${browser.engine_at(i).name}"
+        }
     }
     if s.ctx != 0u64 && s.fp_nav != 0u64 && s.nav_seq != s.last_seq {
         s.last_seq = s.nav_seq
@@ -221,16 +469,19 @@ fn on(mut s: AppState, move msg: Msg, move _cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> 
 pub fn main() -> u8 {
     let state = AppState {
         tabs: browser.BrowserState.new()
-        address: "https://www.google.com"
+        address: ""
         status: "LIT Browser ready. Local session only."
-        pending: ""
+        pending: "about:blank"
         nav_seq: 0u64
         last_seq: 0u64
         ctx: 0u64
         fp_nav: 0u64
         fp_fit: 0u64
+        fp_vis: 0u64
+        engine: 0u64
+        engine_menu: false
     }
-    let _ = state.tabs.open("New Tab", "https://www.google.com", now_secs())
+    let _ = state.tabs.open("New Tab", "about:blank", now_secs())
     provide { ui.WindowHost } {
         let sh = ui.Window.open(1200.0, 800.0, "LIT Browser", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
         if !sh.is_open() { return 2u8 }
@@ -243,9 +494,10 @@ pub fn main() -> u8 {
                     state.fp_nav = EngineHost.get_proc(m, c"lit_engine_navigate")
                     let f_new = EngineHost.get_proc(m, c"lit_engine_new")
                     state.fp_fit = EngineHost.get_proc(m, c"lit_engine_fit")
+                    state.fp_vis = EngineHost.get_proc(m, c"lit_engine_set_visible")
                     let hwnd = EngineHost.hwnd_for_host(sh.host_handle())
                     if hwnd != 0u64 && f_new != 0u64 {
-                        state.ctx = EngineHost.new_ctx(f_new, hwnd, state.address)
+                        state.ctx = EngineHost.new_ctx(f_new, hwnd, state.pending)
                     }
                 }
                 let scene = ui.Scene.new<Msg>(1200.0, 800.0)
@@ -257,7 +509,7 @@ pub fn main() -> u8 {
 }
 
 test "address bar state machine" {
-    let s = AppState { tabs: browser.BrowserState.new(), address: "example.com", status: "", pending: "", nav_seq: 0u64, last_seq: 0u64, ctx: 0u64, fp_nav: 0u64, fp_fit: 0u64 }
+    let s = AppState { tabs: browser.BrowserState.new(), address: "example.com", status: "", pending: "", nav_seq: 0u64, last_seq: 0u64, ctx: 0u64, fp_nav: 0u64, fp_fit: 0u64, fp_vis: 0u64, engine: 0u64, engine_menu: false }
     // Pure state checks only; UI callback tests live in ui package.
     assert browser.normalize_url(s.address) == "https://example.com"
     let id = s.tabs.open("Example", "https://example.com", 1)
@@ -267,7 +519,10 @@ test "address bar state machine" {
 
 test "navigation boundary blocks unsafe schemes" {
     assert navigation_target("example.com") == "https://example.com"
-    assert navigation_target("   ") == "https://www.google.com/search?q="
+    // Empty input is a no-op; about:blank is a real internal URL.
+    assert navigation_target("") == ""
+    assert navigation_target("   ") == ""
+    assert navigation_target("about:blank") == "about:blank"
     assert navigation_target("file:///C:/Windows/win.ini") == "https://www.google.com/search?q=file:///C:/Windows/win.ini"
     assert navigation_target("javascript:alert(1)") == "https://www.google.com/search?q=javascript:alert(1)"
     assert navigation_target("ftp://example.com/x") == "https://www.google.com/search?q=ftp://example.com/x"
@@ -275,8 +530,23 @@ test "navigation boundary blocks unsafe schemes" {
     assert browser.is_allowed_url("data:text/html,hi") == false
 }
 
+test "search engine selection changes the search target" {
+    assert navigation_target_for("how to test", 0u64) == "https://www.google.com/search?q=how+to+test"
+    assert navigation_target_for("how to test", 2u64) == "https://duckduckgo.com/?q=how+to+test"
+    assert navigation_target_for("blood lang", 4u64) == "https://en.wikipedia.org/w/index.php?search=blood+lang"
+    // URL-like input still navigates regardless of the selected engine.
+    assert navigation_target_for("example.com", 2u64) == "https://example.com"
+    // Unsafe schemes stay search text on every engine.
+    assert navigation_target_for("javascript:alert(1)", 2u64) == "https://duckduckgo.com/?q=javascript:alert(1)"
+    // about:blank is allowed and stays as-is on every engine; empty stays empty.
+    assert navigation_target_for("about:blank", 3u64) == "about:blank"
+    assert navigation_target_for("", 3u64) == ""
+    assert display_address("about:blank") == ""
+    assert display_address("https://example.com") == "https://example.com"
+}
+
 test "navigate updates selected tab only" {
-    let s = AppState { tabs: browser.BrowserState.new(), address: "", status: "", pending: "", nav_seq: 0u64, last_seq: 0u64, ctx: 0u64, fp_nav: 0u64, fp_fit: 0u64 }
+    let s = AppState { tabs: browser.BrowserState.new(), address: "", status: "", pending: "", nav_seq: 0u64, last_seq: 0u64, ctx: 0u64, fp_nav: 0u64, fp_fit: 0u64, fp_vis: 0u64, engine: 0u64, engine_menu: false }
     let a = s.tabs.open("A", "https://a.example", 1)
     let b = s.tabs.open("B", "https://b.example", 2)
     assert s.tabs.selected == b
@@ -287,7 +557,7 @@ test "navigate updates selected tab only" {
 }
 
 test "tab lifecycle and history stay per tab" {
-    let s = AppState { tabs: browser.BrowserState.new(), address: "", status: "", pending: "", nav_seq: 0u64, last_seq: 0u64, ctx: 0u64, fp_nav: 0u64, fp_fit: 0u64 }
+    let s = AppState { tabs: browser.BrowserState.new(), address: "", status: "", pending: "", nav_seq: 0u64, last_seq: 0u64, ctx: 0u64, fp_nav: 0u64, fp_fit: 0u64, fp_vis: 0u64, engine: 0u64, engine_menu: false }
     let a = s.tabs.open("A", "https://a.example", 1)
     let b = s.tabs.open("B", "https://b.example", 2)
     assert s.tabs.navigate(a, navigation_target("a.example/2"), "", 3)

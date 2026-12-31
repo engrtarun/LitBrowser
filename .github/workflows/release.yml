@@ -129,6 +129,17 @@ jobs:
       - name: blood pkg fetch
         run: blood pkg fetch
 
+      - name: Stamp package version
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          $v = $env:VERSION.TrimStart('v')
+          $p = 'packages/app/package.blood'
+          $text = Get-Content $p -Raw
+          $text = [regex]::Replace($text, '(?m)^    version: "[^"]+"', "    version: `"$v`"")
+          Set-Content -Path $p -Value $text -NoNewline
+
       - name: Build app
         run: blood build packages/app -o lit-browser.exe --release
 

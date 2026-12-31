@@ -206,6 +206,7 @@ fn is_ctrl_handler_iid(riid: u64) -> bool needs { std.Unsafe } {
         let mem = K32.VirtualAlloc(0u64, 8192u64, 0x3000u32, 0x04u32)
         if mem == 0u64 { return 0u64 }
         st = mem
+        provide { std.Unsafe } { wr32(st + 228u64, 1u32) }
         wr64(st, hwnd)
         wr32(st + 128u64, 0u32)
         wr32(st + 132u64, 0u32)
@@ -332,7 +333,7 @@ fn is_ctrl_handler_iid(riid: u64) -> bool needs { std.Unsafe } {
     return hr
 }
 
-fn refit(st: u64, top_px: u32, bottom_px: u32) -> i32 needs { std.Unsafe, K32, Com } {
+fn refit(st: u64, top_px: u32, bottom_px: u32, nudge: bool) -> i32 needs { std.Unsafe, K32, Com } {
     let hr: i32 = 0i32
     let rect = st + 1600u64
     let ok = K32.GetClientRect(rd64(st), rect)
@@ -356,6 +357,11 @@ fn refit(st: u64, top_px: u32, bottom_px: u32) -> i32 needs { std.Unsafe, K32, C
         let _ = K32.ClientToScreen(rd64(st), pt)
         let sx = rd32(pt)
         let sy = rd32(pt + 4u64)
+        if nudge {
+            let nw = if cw > 4u32 { cw - 2u32 } else { cw + 2u32 }
+            let nh = if ch_h > 4u32 { ch_h - 2u32 } else { ch_h + 2u32 }
+            let _ = K32.SetWindowPos(popup, 0u64, sx.to_i32(), (sy + top_scaled).to_i32(), nw.to_i32(), nh.to_i32(), 0x0014u32)
+        }
         let _ = K32.SetWindowPos(popup, 0u64, sx.to_i32(), (sy + top_scaled).to_i32(), cw.to_i32(), ch_h.to_i32(), 0x0014u32)
     }
     let ctrl = rd64(st + 24u64)
@@ -372,7 +378,7 @@ fn refit(st: u64, top_px: u32, bottom_px: u32) -> i32 needs { std.Unsafe, K32, C
         if st == 0u64 { return -1i32 }
         wr32(st + 220u64, top_px)
         wr32(st + 224u64, bottom_px)
-        hr = refit(st, top_px, bottom_px)
+        hr = refit(st, top_px, bottom_px, false)
     } } }
     return hr
 }
@@ -390,10 +396,10 @@ fn refit(st: u64, top_px: u32, bottom_px: u32) -> i32 needs { std.Unsafe, K32, C
             let _ = K32.ShowWindow(popup, 0i32)
             return 0u64
         }
-        if K32.IsWindowVisible(popup) == 0i32 {
+        if rd32(st + 228u64) != 0u32 && K32.IsWindowVisible(popup) == 0i32 {
             let _ = K32.ShowWindow(popup, 4i32)
         }
-        let _ = provide { Com } { refit(st, rd32(st + 220u64), rd32(st + 224u64)) }
+        let _ = provide { Com } { refit(st, rd32(st + 220u64), rd32(st + 224u64), false) }
     } }
     return 0u64
 }
@@ -402,11 +408,20 @@ fn refit(st: u64, top_px: u32, bottom_px: u32) -> i32 needs { std.Unsafe, K32, C
     let hr: i32 = 0i32
     provide { std.Unsafe } {
         if st == 0u64 { return -1i32 }
+        wr32(st + 228u64, if visible != 0i32 { 1u32 } else { 0u32 })
+        let popup = rd64(st + 208u64)
+        if popup != 0u64 {
+            let _ = provide { K32 } { K32.ShowWindow(popup, if visible != 0i32 { 4i32 } else { 0i32 }) }
+        }
         let ctrl = rd64(st + 24u64)
         if ctrl != 0u64 {
             let vt = rd64(ctrl)
             hr = provide { Com } {
-                Com.put_is_visible(rd64(vt + 32u64), ctrl, visible)
+                let r = Com.put_is_visible(rd64(vt + 32u64), ctrl, visible)
+                if visible != 0i32 && popup != 0u64 {
+                    let _ = provide { K32 } { refit(st, rd32(st + 220u64), rd32(st + 224u64), true) }
+                }
+                r
             }
         }
     }

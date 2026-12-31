@@ -15,10 +15,17 @@ extern service EngineHost {
 
 fn engine_navigate(fp: u64, ctx: u64, url: str) -> i32 needs { EngineHost } {
     if fp == 0u64 || ctx == 0u64 { return -1i32 }
+    if !browser.is_allowed_url(url) { return -2i32 }
     return EngineHost.navigate(fp, ctx, url)
 }
 
 fn engine_fit(fp: u64, ctx: u64, top: u32, bottom: u32) -> i32 needs { EngineHost } {
     if fp == 0u64 || ctx == 0u64 { return -1i32 }
     return EngineHost.fit(fp, ctx, top, bottom)
+}
+
+fn engine_set_visible(fp: u64, ctx: u64, visible: bool) -> i32 needs { EngineHost } {
+    if fp == 0u64 || ctx == 0u64 { return -1i32 }
+    let flag: i32 = if visible { 1i32 } else { 0i32 }
+    return EngineHost.set_visible(fp, ctx, flag)
 }
