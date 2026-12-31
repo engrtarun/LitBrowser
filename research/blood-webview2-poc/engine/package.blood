@@ -1,0 +1,11 @@
+Package {
+    name: "litengine"
+    version: "0.0.1"
+    ffi: Ffi { symbols: [
+        "LoadLibraryA", "GetModuleHandleA", "GetProcAddress", "VirtualAlloc", "VirtualFree",
+        "lit_probe_start", "lit_probe_stage", "lit_probe_hr", "lit_probe_const",
+        "lit_cb_qi", "lit_cb_addref", "lit_cb_release", "lit_cb_env_invoke", "lit_cb_ctrl_invoke",
+        "@indirect"
+    ] }
+}
+
