@@ -250,34 +250,130 @@ fn is_blocked_scheme(s: str) -> bool {
     s.starts_with("file:") || s.starts_with("javascript:") || s.starts_with("data:") || s.starts_with("vbscript:") || s.starts_with("blob:") || s.starts_with("view-source:") || s.starts_with("chrome:") || s.starts_with("edge:")
 }
 
-fn search_url(q: str) -> str {
-    let e = q.replace(" ", "+")
-    "https://www.google.com/search?q=${e}"
+fn starts_with_ci(s: str, prefix: str) -> bool {
+    if s.len() < prefix.len() { return false }
+    for i in 0..prefix.len() {
+        let a = s.byte(i)
+        let b = prefix.byte(i)
+        let al = if a >= 65u8 && a <= 90u8 { a + 32u8 } else { a }
+        let bl = if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }
+        if al != bl { return false }
+    }
+    true
+}
+
+fn valid_port_rest(rest: str) -> bool {
+    let seg = rest.split("/")[0].split("?")[0].split("#")[0]
+    if seg.len() == 0u64 || seg.len() > 5u64 { return false }
+    let num = 0u64
+    for ch in seg.chars() {
+        if ch < 48u32 || ch > 57u32 { return false }
+        num = num * 10u64 + (ch - 48u32).to_u64()
+    }
+    num >= 1u64 && num <= 65535u64
+}
+
+fn has_space(s: str) -> bool {
+    for ch in s.chars() { if ch == 32u32 || ch == 9u32 { return true } }
+    false
+}
+
+fn valid_after_scheme(rest: str) -> bool {
+    if rest.len() == 0u64 { return false }
+    let host = rest.split("/")[0].split("?")[0].split("#")[0]
+    host.len() > 0u64 && !has_space(host)
+}
+
+fn looks_like_domain(s: str) -> bool {
+    if has_space(s) || s.starts_with(".") || s.ends_with(".") || s.contains("..") { return false }
+    let labels = s.split(".")
+    if labels.len() < 2u64 { return false }
+    for ch in s.chars() {
+        let ok = (ch >= 48u32 && ch <= 57u32) || (ch >= 65u32 && ch <= 90u32) || (ch >= 97u32 && ch <= 122u32) || ch == 45u32 || ch == 46u32
+        if !ok { return false }
+    }
+    let tld = labels[labels.len() - 1u64]
+    if tld.len() < 2u64 { return false }
+    let alpha = false
+    for ch in tld.chars() {
+        if (ch >= 65u32 && ch <= 90u32) || (ch >= 97u32 && ch <= 122u32) { alpha = true }
+        else if !(ch >= 48u32 && ch <= 57u32) && ch != 45u32 { return false }
+    }
+    alpha
+}
+
+fn is_ipv4(s: str) -> bool {
+    let parts = s.split(".")
+    if parts.len() != 4u64 { return false }
+    for p in parts {
+        if p.len() == 0u64 || p.len() > 3u64 { return false }
+        let num = 0u64
+        for ch in p.chars() {
+            if ch < 48u32 || ch > 57u32 { return false }
+            num = num * 10u64 + (ch - 48u32).to_u64()
+        }
+        if num > 255u64 { return false }
+    }
+    true
+}
+
+fn ascii_lower_scheme(s: str, prefix_len: u64) -> str {
+    let rest = s[prefix_len..]
+    rest
+}
+
+/// Normalizes address-bar input into a safe URL, searching with the selected engine when it is not a URL.
+/// Mirrors Firefox's address-bar fixup: empty input is a no-op, `?text` always searches,
+/// known-safe URLs navigate, host:port becomes http, and everything else searches.
+pub fn normalize_url_for(input: str, engine: u64) -> str {
+    let s = input.trim()
+    if s.len() == 0 { return "" }
+    // Forced search: a bare "?" (or "?   ") is a no-op, "?query" strips the marker.
+    if s.starts_with("?") {
+        let q = s[1u64..].trim()
+        if q.len() == 0 { return "" }
+        return search_url_for(q, engine)
+    }
+    // Case-insensitive internal URLs.
+    if starts_with_ci(s, "about:") {
+        if s.len() == 11u64 && starts_with_ci(s, "about:blank") { return "about:blank" }
+        if s.len() == 11u64 && starts_with_ci(s, "about:start") { return "about:start" }
+        return search_url_for(s, engine)
+    }
+    // Explicit http(s): require a non-empty host; malformed scheme-only input searches.
+    if starts_with_ci(s, "https://") {
+        let rest = ascii_lower_scheme(s, 8u64)
+        if valid_after_scheme(rest) { return "https://${rest}" }
+        return search_url_for(s, engine)
+    }
+    if starts_with_ci(s, "http://") {
+        let rest = ascii_lower_scheme(s, 7u64)
+        if valid_after_scheme(rest) { return "http://${rest}" }
+        return search_url_for(s, engine)
+    }
+    if s.contains("://") { return search_url_for(s, engine) }
+    if is_blocked_scheme(s) { return search_url_for(s, engine) }
+    // Bracketed IPv6 literal.
+    if s.starts_with("[") && s.contains("]") { return "http://${s}" }
+    // Unknown explicit schemes (e.g. foo:bar) search, unless it is a host:port pair.
+    let parts = s.split(":")
+    if parts.len() > 1u64 {
+        let left = parts[0].trim()
+        let rest = parts[1]
+        let host_like = left.len() > 0u64 && (left.contains(".") || left == "localhost" || left == "127.0.0.1")
+        if !(host_like && valid_port_rest(rest)) { return search_url_for(s, engine) }
+        return "http://${s}"
+    }
+    if s.starts_with(".") { return search_url_for(s, engine) }
+    if s == "localhost" || s.starts_with("localhost/") { return "http://${s}" }
+    let host = s.split("/")[0].split("?")[0].split("#")[0]
+    if is_ipv4(host) { return "http://${s}" }
+    if looks_like_domain(host) { return "https://${s}" }
+    search_url_for(s, engine)
 }
 
 pub fn normalize_url(input: str) -> str {
-    let s = input.trim()
-    if s.len() == 0 { return "https://www.google.com/search?q=" }
-    if s.contains("://") {
-        if is_allowed_url(s) { return s.clone() }
-        return search_url(s)
-    }
-    if s.starts_with("about:") {
-        if is_allowed_url(s) { return s.clone() }
-        return search_url(s)
-    }
-    if is_blocked_scheme(s) { return search_url(s) }
-    // Treat a dot without whitespace as a hostname.
-    let has_space = false
-    for ch in s.chars() { if ch == 32 || ch == 9 { has_space = true } }
-    if !has_space {
-        let has_dot = false
-        for ch in s.chars() { if ch == 46 { has_dot = true } }
-        if has_dot || s.starts_with("localhost") {
-            return "https://${s}"
-        }
-    }
-    search_url(s)
+    normalize_url_for(input, 0u64)
 }
 
 pub fn BrowserState.to_json(s: BrowserState) -> str {

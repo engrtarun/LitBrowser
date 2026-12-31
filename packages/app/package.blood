@@ -1,6 +1,6 @@
 Package {
     name: "lit"
-    version: "0.0.1"
+    version: "0.3.3"
     entry: "lit.main"
     windows: Windows { icon: "assets/lit-browser.ico", product: "LIT Browser", description: "Fast, private, agent-ready browser" }
     ffi: Ffi {

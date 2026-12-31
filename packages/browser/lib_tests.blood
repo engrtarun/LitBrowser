@@ -19,6 +19,32 @@ test "normalize_url handles urls, hosts and searches" {
     assert normalize_url("example.com") == "https://example.com"
     assert normalize_url("how to learn blood") == "https://www.google.com/search?q=how+to+learn+blood"
     assert normalize_url("about:blank") == "about:blank"
+    // Firefox parity: empty input is a no-op, not a search.
+    assert normalize_url("") == ""
+    assert normalize_url("   ") == ""
+    // `?` forces a search; unknown schemes search; localhost/host:port stay URLs.
+    assert normalize_url("?firefox").starts_with("https://www.google.com/search?q=")
+    assert normalize_url("foo:bar") == "https://www.google.com/search?q=foo:bar"
+    assert normalize_url("localhost:3000") == "http://localhost:3000"
+    assert normalize_url("127.0.0.1:8080/x") == "http://127.0.0.1:8080/x"
+    assert normalize_url("example.com:8080/x") == "http://example.com:8080/x"
+    assert normalize_url(".mozilla") == "https://www.google.com/search?q=.mozilla"
+    // Firefox edge cases: bare "?" no-op, forced search, internal URLs case-insensitive.
+    assert normalize_url("?") == ""
+    assert normalize_url("?   ") == ""
+    assert normalize_url("?example.com") == "https://www.google.com/search?q=example.com"
+    assert normalize_url("ABOUT:BLANK") == "about:blank"
+    assert normalize_url("about:start") == "about:start"
+    // Decimal/version strings search; bad ports and malformed scheme-only inputs search.
+    assert normalize_url("v0.3.3") == "https://www.google.com/search?q=v0.3.3"
+    assert normalize_url("3.14") == "https://www.google.com/search?q=3.14"
+    assert normalize_url("localhost:99999") == "https://www.google.com/search?q=localhost:99999"
+    assert normalize_url("localhost:0") == "https://www.google.com/search?q=localhost:0"
+    assert normalize_url("http://") == "https://www.google.com/search?q=http://"
+    assert normalize_url("https://   ") == "https://www.google.com/search?q=https://"
+    assert normalize_url("node.js") == "https://node.js"
+    assert normalize_url("HTTPS://Example.com/A") == "https://Example.com/A"
+    assert normalize_url("café") == "https://www.google.com/search?q=caf%C3%A9"
 }
 
 test "navigation boundary blocks unsafe schemes" {
@@ -114,4 +140,19 @@ test "engine url and title sync updates tab without history" {
     assert s.tabs[0].title == "Final"
     assert s.tabs[0].back.len() == 0
     assert !s.sync_from_engine(99, "x", "y", 3)
+}
+
+test "search engines encode queries and stay allowlisted" {
+    assert engine_count() == 10u64
+    assert engine_at(0u64).name == "Google"
+    assert engine_at(2u64).name == "DuckDuckGo"
+    assert engine_at(99u64).name == "Google"
+    assert normalize_url_for("blood lang", 1u64) == "https://www.bing.com/search?q=blood+lang"
+    assert normalize_url_for("c# tips", 0u64) == "https://www.google.com/search?q=c%23+tips"
+    assert normalize_url_for("a&b", 2u64) == "https://duckduckgo.com/?q=a%26b"
+    assert normalize_url_for("1+1=2 100%", 0u64) == "https://www.google.com/search?q=1%2B1%3D2+100%25"
+    assert normalize_url_for("example.com", 2u64) == "https://example.com"
+    assert is_allowed_url(search_url_for("hello world", 4u64))
+    // Default normalization still targets Google.
+    assert normalize_url("how to test") == search_url_for("how to test", 0u64)
 }

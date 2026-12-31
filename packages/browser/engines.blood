@@ -1,0 +1,73 @@
+/// Built-in search engines for Firefox-style URL bar search.
+namespace browser
+
+pub struct SearchEngine {
+    pub id: str
+    pub name: str
+    pub prefix: str
+}
+
+/// Number of built-in search engines.
+pub fn engine_count() -> u64 {
+    10u64
+}
+
+/// Built-in search engine at index `i` (clamped to Google).
+pub fn engine_at(i: u64) -> SearchEngine {
+    if i == 1u64 { return SearchEngine { id: "bing", name: "Bing", prefix: "https://www.bing.com/search?q=" } }
+    if i == 2u64 { return SearchEngine { id: "duckduckgo", name: "DuckDuckGo", prefix: "https://duckduckgo.com/?q=" } }
+    if i == 3u64 { return SearchEngine { id: "perplexity", name: "Perplexity", prefix: "https://www.perplexity.ai/search?q=" } }
+    if i == 4u64 { return SearchEngine { id: "wikipedia", name: "Wikipedia (en)", prefix: "https://en.wikipedia.org/w/index.php?search=" } }
+    if i == 5u64 { return SearchEngine { id: "brave", name: "Brave Search", prefix: "https://search.brave.com/search?q=" } }
+    if i == 6u64 { return SearchEngine { id: "yahoo", name: "Yahoo", prefix: "https://search.yahoo.com/search?p=" } }
+    if i == 7u64 { return SearchEngine { id: "amazon", name: "Amazon.com", prefix: "https://www.amazon.com/s?k=" } }
+    if i == 8u64 { return SearchEngine { id: "ecosia", name: "Ecosia", prefix: "https://www.ecosia.org/search?q=" } }
+    if i == 9u64 { return SearchEngine { id: "startpage", name: "Startpage", prefix: "https://www.startpage.com/sp/search?query=" } }
+    SearchEngine { id: "google", name: "Google", prefix: "https://www.google.com/search?q=" }
+}
+
+fn pct_byte(b: u64) -> str {
+    let hex = "0123456789ABCDEF"
+    let hi = b / 16u64
+    let lo = b % 16u64
+    let p = "%"
+    p.push(hex[hi..hi + 1u64])
+    p.push(hex[lo..lo + 1u64])
+    p
+}
+
+/// Percent-encodes a search query as UTF-8 form data; spaces become `+`.
+/// Only unreserved ASCII characters pass through, so `C++ & C#` cannot break a URL.
+pub fn encode_query(q: str) -> str {
+    let out = ""
+    for ch in q.chars() {
+        if ch == 32u32 { out.push("+") }
+        else if (ch >= 48u32 && ch <= 57u32) || (ch >= 65u32 && ch <= 90u32) || (ch >= 97u32 && ch <= 122u32) || ch == 45u32 || ch == 46u32 || ch == 95u32 || ch == 126u32 || ch == 58u32 || ch == 47u32 || ch == 40u32 || ch == 41u32 || ch == 33u32 || ch == 42u32 || ch == 39u32 || ch == 44u32 || ch == 59u32 || ch == 64u32 {
+            out.push_byte(ch.to_u8())
+        } else if ch < 128u32 {
+            out.push(pct_byte(ch.to_u64()))
+        } else {
+            let cp = ch.to_u64()
+            if cp < 2048u64 {
+                out.push(pct_byte(192u64 + cp / 64u64))
+                out.push(pct_byte(128u64 + cp % 64u64))
+            } else if cp < 65536u64 {
+                out.push(pct_byte(224u64 + cp / 4096u64))
+                out.push(pct_byte(128u64 + (cp / 64u64) % 64u64))
+                out.push(pct_byte(128u64 + cp % 64u64))
+            } else {
+                out.push(pct_byte(240u64 + cp / 262144u64))
+                out.push(pct_byte(128u64 + (cp / 4096u64) % 64u64))
+                out.push(pct_byte(128u64 + (cp / 64u64) % 64u64))
+                out.push(pct_byte(128u64 + cp % 64u64))
+            }
+        }
+    }
+    out
+}
+
+/// Search URL for `q` on the built-in engine at index `engine`.
+pub fn search_url_for(q: str, engine: u64) -> str {
+    let e = engine_at(engine)
+    "${e.prefix}${encode_query(q)}"
+}
