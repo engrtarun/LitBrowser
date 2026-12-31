@@ -14,6 +14,12 @@ extern service K32 {
     fn ClientToScreen(hwnd: u64, pt: u64) -> i32 = "ClientToScreen"
     fn SetWindowPos(hwnd: u64, after: u64, x: i32, y: i32, w: i32, h: i32, flags: u32) -> i32 = "SetWindowPos"
     fn GetDpiForWindow(hwnd: u64) -> u32 = "GetDpiForWindow"
+    fn SetWinEventHook(event_min: u32, event_max: u32, hmod: u64, proc: u64, id_process: u32, id_thread: u32, flags: u32) -> u64 = "SetWinEventHook"
+    fn SetPropA(hwnd: u64, name: std.ffi.CStr, data: u64) -> i32 = "SetPropA"
+    fn GetPropA(hwnd: u64, name: std.ffi.CStr) -> u64 = "GetPropA"
+    fn IsIconic(hwnd: u64) -> i32 = "IsIconic"
+    fn IsWindowVisible(hwnd: u64) -> i32 = "IsWindowVisible"
+    fn ShowWindow(hwnd: u64, cmd: i32) -> i32 = "ShowWindow"
 }
 
 extern service Com {
@@ -213,6 +219,11 @@ fn is_ctrl_handler_iid(riid: u64) -> bool needs { std.Unsafe } {
             return st
         }
         wr64(st + 208u64, popup)
+        let _ = K32.SetPropA(hwnd, c"LITENGCTX", st)
+        let cb = K32.GetProcAddress(K32.GetModuleHandleA(c"litengine.dll"), c"lit_winevent_cb")
+        if cb != 0u64 {
+            wr64(st + 216u64, K32.SetWinEventHook(0x800Bu32, 0x800Bu32, 0u64, cb, 0u32, 0u32, 0u32))
+        }
         let loader = K32.LoadLibraryA(c"WebView2Loader.dll")
         if loader == 0u64 {
             wr64(st + 64u64, 2u64)
@@ -321,43 +332,70 @@ fn is_ctrl_handler_iid(riid: u64) -> bool needs { std.Unsafe } {
     return hr
 }
 
-@export("lit_engine_fit") pub fn lit_engine_fit(st: u64, top_px: u32, bottom_px: u32) -> i32 {
+fn refit(st: u64, top_px: u32, bottom_px: u32) -> i32 needs { std.Unsafe, K32, Com } {
     let hr: i32 = 0i32
-    provide { std.Unsafe } { provide { K32 } {
-        if st == 0u64 { return -1i32 }
-        let rect = st + 1600u64
-        let ok = K32.GetClientRect(rd64(st), rect)
-        if ok == 0i32 { return -2i32 }
-        let cw = rd32(rect + 8u64)
-        let ch = rd32(rect + 12u64)
-        let dpi = K32.GetDpiForWindow(rd64(st))
-        let scale = if dpi >= 48u32 { dpi } else { 96u32 }
-        let top_scaled = (top_px * scale) / 96u32
-        let bottom_scaled = (bottom_px * scale) / 96u32
-        let ch_h = if ch > top_scaled + bottom_scaled { ch - top_scaled - bottom_scaled } else { 0u32 }
-        wr32(st + 128u64, 0u32)
-        wr32(st + 132u64, 0u32)
-        wr32(st + 136u64, cw)
-        wr32(st + 140u64, ch_h)
-        let popup = rd64(st + 208u64)
-        if popup != 0u64 {
-            let pt = st + 1632u64
-            wr32(pt, 0u32)
-            wr32(pt + 4u64, 0u32)
-            let _ = K32.ClientToScreen(rd64(st), pt)
-            let sx = rd32(pt)
-            let sy = rd32(pt + 4u64)
-            let _ = K32.SetWindowPos(popup, 0u64, sx.to_i32(), (sy + top_scaled).to_i32(), cw.to_i32(), ch_h.to_i32(), 0x0014u32)
-        }
-        let ctrl = rd64(st + 24u64)
-        if ctrl != 0u64 {
-            let vt = rd64(ctrl)
-            hr = provide { Com } {
-                Com.put_bounds(rd64(vt + 48u64), ctrl, st + 128u64)
-            }
-        }
-    } }
+    let rect = st + 1600u64
+    let ok = K32.GetClientRect(rd64(st), rect)
+    if ok == 0i32 { return -2i32 }
+    let cw = rd32(rect + 8u64)
+    let ch = rd32(rect + 12u64)
+    let dpi = K32.GetDpiForWindow(rd64(st))
+    let scale = if dpi >= 48u32 { dpi } else { 96u32 }
+    let top_scaled = (top_px * scale) / 96u32
+    let bottom_scaled = (bottom_px * scale) / 96u32
+    let ch_h = if ch > top_scaled + bottom_scaled { ch - top_scaled - bottom_scaled } else { 0u32 }
+    wr32(st + 128u64, 0u32)
+    wr32(st + 132u64, 0u32)
+    wr32(st + 136u64, cw)
+    wr32(st + 140u64, ch_h)
+    let popup = rd64(st + 208u64)
+    if popup != 0u64 {
+        let pt = st + 1632u64
+        wr32(pt, 0u32)
+        wr32(pt + 4u64, 0u32)
+        let _ = K32.ClientToScreen(rd64(st), pt)
+        let sx = rd32(pt)
+        let sy = rd32(pt + 4u64)
+        let _ = K32.SetWindowPos(popup, 0u64, sx.to_i32(), (sy + top_scaled).to_i32(), cw.to_i32(), ch_h.to_i32(), 0x0014u32)
+    }
+    let ctrl = rd64(st + 24u64)
+    if ctrl != 0u64 {
+        let vt = rd64(ctrl)
+        hr = Com.put_bounds(rd64(vt + 48u64), ctrl, st + 128u64)
+    }
     return hr
+}
+
+@export("lit_engine_fit") pub fn lit_engine_fit(st: u64, top_px: u32, bottom_px: u32) -> i32 {
+    let hr: i32 = -1i32
+    provide { std.Unsafe } { provide { K32 } { provide { Com } {
+        if st == 0u64 { return -1i32 }
+        wr32(st + 220u64, top_px)
+        wr32(st + 224u64, bottom_px)
+        hr = refit(st, top_px, bottom_px)
+    } } }
+    return hr
+}
+
+/// WinEvent callback: keeps the owned WebView2 window glued to the host client
+/// rect during move/resize/maximize/DPI changes, even when the app is not drawing.
+@export("lit_winevent_cb") pub fn lit_winevent_cb(hook: u64, event: u32, hwnd: u64, id_obj: i32, id_child: i32, thread: u32, time: u32) -> u64 {
+    provide { std.Unsafe } { provide { K32 } {
+        if hwnd == 0u64 { return 0u64 }
+        let st = K32.GetPropA(hwnd, c"LITENGCTX")
+        if st == 0u64 { return 0u64 }
+        let popup = rd64(st + 208u64)
+        if popup == 0u64 { return 0u64 }
+        if K32.IsIconic(hwnd) != 0i32 {
+            let _ = K32.ShowWindow(popup, 0i32)
+            return 0u64
+        }
+        if K32.IsWindowVisible(popup) == 0i32 {
+            let _ = K32.ShowWindow(popup, 4i32)
+        }
+        let _ = provide { Com } { refit(st, rd32(st + 220u64), rd32(st + 224u64)) }
+    } }
+    return 0u64
 }
 
 @export("lit_engine_set_visible") pub fn lit_engine_set_visible(st: u64, visible: i32) -> i32 {
