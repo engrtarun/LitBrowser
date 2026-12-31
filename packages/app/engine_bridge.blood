@@ -1,16 +1,59 @@
 namespace lit
 
+struct WinRect {
+    left: i32
+    top: i32
+    right: i32
+    bottom: i32
+}
+
 /// Runtime bridge to the pure-Blood WebView2 engine (`litengine.dll` beside the exe).
 extern service EngineHost {
     fn load_library(name: std.ffi.CStr) -> u64 = "LoadLibraryA"
     fn get_proc(m: u64, name: std.ffi.CStr) -> u64 = "GetProcAddress"
     fn hwnd_for_host(host: u64) -> u64 = "blood_win_hwnd_for_host"
+    fn set_titlebar(hwnd: u64, height_pt: f32, flags: u32, @ptr rects: [f32], count: u32) -> i32 = "blood_win_set_titlebar"
+    fn get_client_rect(hwnd: u64, @ptr mut rect: [i32]) -> i32 = "GetClientRect"
+    fn get_dpi(hwnd: u64) -> u32 = "GetDpiForWindow"
+    fn get_async_key_state(vk: i32) -> i32 = "GetAsyncKeyState"
+    fn get_foreground_window() -> u64 = "GetForegroundWindow"
+    fn get_window(hwnd: u64, cmd: u32) -> u64 = "GetWindow"
+    fn get_ancestor(hwnd: u64, flags: u32) -> u64 = "GetAncestor"
+    fn message_box(hwnd: u64, text: std.ffi.CStr, caption: std.ffi.CStr, kind: u32) -> i32 = "MessageBoxA"
+    @indirect fn inet_open(fp: u64, agent: std.ffi.CStr, access: u32, proxy: u64, bypass: u64, flags: u32) -> u64
+    @indirect fn inet_open_url(fp: u64, session: u64, url: std.ffi.CStr, headers: std.ffi.CStr, headers_len: u32, flags: u32, ctx: u64) -> u64
+    @indirect fn inet_set_opt(fp: u64, h: u64, opt: u32, @ptr buf: [u8], len: u32) -> i32
+    @indirect fn inet_read(fp: u64, h: u64, @ptr mut buf: [u8], len: u32, mut got: u32) -> i32
+    @indirect fn inet_close(fp: u64, h: u64) -> i32
+    @indirect fn shell_execute(fp: u64, hwnd: u64, op: std.ffi.CStr, file: std.ffi.CStr, params: u64, dir: u64, show: i32) -> u64
     @indirect fn new_ctx(fp: u64, hwnd: u64, url: [u8]) -> u64
     @indirect fn navigate(fp: u64, st: u64, url: [u8]) -> i32
     @indirect fn fit(fp: u64, st: u64, top: u32, bottom: u32) -> i32
     @indirect fn resize(fp: u64, st: u64, left: u32, top: u32, right: u32, bottom: u32) -> i32
     @indirect fn set_visible(fp: u64, st: u64, visible: i32) -> i32
     @indirect fn stage(fp: u64, st: u64) -> u64
+    @indirect fn snapshot(fp: u64, st: u64, mut out: [u8]) -> i32
+    @indirect fn take_new_window(fp: u64, st: u64, mut out: [u8]) -> i32
+    @indirect fn fullscreen(fp: u64, st: u64) -> i32
+    @indirect fn exit_page_fullscreen(fp: u64, st: u64) -> i32
+    @indirect fn probe(fp: u64, mut out: [u8]) -> i32
+    @indirect fn back(fp: u64, st: u64) -> i32
+    @indirect fn forward(fp: u64, st: u64) -> i32
+    @indirect fn reload(fp: u64, st: u64) -> i32
+    @indirect fn stop(fp: u64, st: u64) -> i32
+    @indirect fn close(fp: u64, st: u64) -> i32
+}
+
+fn runtime_failure_dialog(hwnd: u64, code: u8) needs { EngineHost } {
+    let caption: std.ffi.CStr = c"LIT Browser - startup blocked"
+    let text: std.ffi.CStr = if code == 1u8 {
+        c"litengine.dll is missing next to lit-browser.exe.\n\nReinstall LIT Browser, then start it again."
+    } else if code == 2u8 {
+        c"Microsoft Edge WebView2 Runtime is missing or too old.\n\nInstall or repair the runtime, then start LIT Browser again:\nhttps://developer.microsoft.com/microsoft-edge/webview2/"
+    } else {
+        c"WebView2 could not be started or the runtime is missing or too old.\n\nInstall or repair Microsoft Edge WebView2 Runtime, then start LIT Browser again:\nhttps://developer.microsoft.com/microsoft-edge/webview2/"
+    }
+    let _ = EngineHost.message_box(hwnd, text, caption, 0x00040010u32)
 }
 
 fn engine_navigate(fp: u64, ctx: u64, url: str) -> i32 needs { EngineHost } {
@@ -28,4 +71,148 @@ fn engine_set_visible(fp: u64, ctx: u64, visible: bool) -> i32 needs { EngineHos
     if fp == 0u64 || ctx == 0u64 { return -1i32 }
     let flag: i32 = if visible { 1i32 } else { 0i32 }
     return EngineHost.set_visible(fp, ctx, flag)
+}
+
+fn engine_snapshot(fp: u64, ctx: u64, mut out: [u8]) -> i32 needs { EngineHost } {
+    if fp == 0u64 || ctx == 0u64 { return -1i32 }
+    return EngineHost.snapshot(fp, ctx, mut out)
+}
+
+fn engine_take_new_window(fp: u64, ctx: u64, mut out: [u8]) -> i32 needs { EngineHost } {
+    if fp == 0u64 || ctx == 0u64 { return -1i32 }
+    return EngineHost.take_new_window(fp, ctx, mut out)
+}
+
+fn engine_fullscreen(fp: u64, ctx: u64) -> i32 needs { EngineHost } {
+    if fp == 0u64 || ctx == 0u64 { return -1i32 }
+    return EngineHost.fullscreen(fp, ctx)
+}
+
+fn engine_exit_page_fullscreen(fp: u64, ctx: u64) -> i32 needs { EngineHost } {
+    if fp == 0u64 || ctx == 0u64 { return -1i32 }
+    return EngineHost.exit_page_fullscreen(fp, ctx)
+}
+
+fn engine_probe(fp: u64, mut out: [u8]) -> i32 needs { EngineHost } {
+    if fp == 0u64 { return -1i32 }
+    return EngineHost.probe(fp, mut out)
+}
+
+fn engine_back(fp: u64, ctx: u64) -> i32 needs { EngineHost } {
+    if fp == 0u64 || ctx == 0u64 { return -1i32 }
+    return EngineHost.back(fp, ctx)
+}
+
+fn engine_forward(fp: u64, ctx: u64) -> i32 needs { EngineHost } {
+    if fp == 0u64 || ctx == 0u64 { return -1i32 }
+    return EngineHost.forward(fp, ctx)
+}
+
+fn engine_reload(fp: u64, ctx: u64) -> i32 needs { EngineHost } {
+    if fp == 0u64 || ctx == 0u64 { return -1i32 }
+    return EngineHost.reload(fp, ctx)
+}
+
+fn engine_stop(fp: u64, ctx: u64) -> i32 needs { EngineHost } {
+    if fp == 0u64 || ctx == 0u64 { return -1i32 }
+    return EngineHost.stop(fp, ctx)
+}
+
+fn engine_close(fp: u64, ctx: u64) -> i32 needs { EngineHost } {
+    if fp == 0u64 || ctx == 0u64 { return -1i32 }
+    return EngineHost.close(fp, ctx)
+}
+
+fn win_logical_width(hwnd: u64) -> f32 needs { EngineHost } {
+    if hwnd == 0u64 { return 0.0 }
+    let rect = [0i32; 4]
+    if EngineHost.get_client_rect(hwnd, mut rect) == 0i32 { return 0.0 }
+    let dpi = EngineHost.get_dpi(hwnd)
+    if dpi < 96u32 { dpi = 96u32 }
+    return rect[2].to_f32() * 96.0 / dpi.to_f32()
+}
+
+fn sync_titlebar_cutout(hwnd: u64, pill_w: f32, title_h: f32) -> i32 needs { EngineHost } {
+    if hwnd == 0u64 { return 0i32 }
+    let rects = [0.0f32; 4]
+    let count = 0u32
+    if pill_w > 0.0 {
+        let win_w = win_logical_width(hwnd)
+        if win_w > 0.0 {
+            rects[0] = win_w - 146.0 - pill_w
+            rects[1] = 5.0
+            rects[2] = pill_w
+            rects[3] = 26.0
+            count = 1u32
+        }
+    }
+    return EngineHost.set_titlebar(hwnd, title_h, 4u32, rects, count)
+}
+
+/// True while this process owns the foreground window (the WebView popup counts).
+fn app_is_foreground(hwnd: u64) -> bool needs { EngineHost } {
+    if hwnd == 0u64 { return false }
+    let fg = EngineHost.get_foreground_window()
+    if fg == 0u64 { return false }
+    if fg == hwnd { return true }
+    if EngineHost.get_window(fg, 4u32) == hwnd { return true }
+    return EngineHost.get_ancestor(fg, 2u32) == hwnd
+}
+
+fn key_down(vk: i32) -> bool needs { EngineHost } {
+    return (EngineHost.get_async_key_state(vk) & 0x8000i32) != 0i32
+}
+
+/// One blocking WinINet GET of the latest release JSON. Connect + receive timeouts are short.
+fn fetch_latest_release() -> str needs { EngineHost } {
+    let m = EngineHost.load_library(c"wininet.dll")
+    if m == 0u64 { return "" }
+    let fp_open = EngineHost.get_proc(m, c"InternetOpenA")
+    let fp_url = EngineHost.get_proc(m, c"InternetOpenUrlA")
+    let fp_opt = EngineHost.get_proc(m, c"InternetSetOptionA")
+    let fp_read = EngineHost.get_proc(m, c"InternetReadFile")
+    let fp_close = EngineHost.get_proc(m, c"InternetCloseHandle")
+    if fp_open == 0u64 || fp_url == 0u64 || fp_read == 0u64 || fp_close == 0u64 { return "" }
+    let session = EngineHost.inet_open(fp_open, c"LITBrowser/0.4", 0u32, 0u64, 0u64, 0u32)
+    if session == 0u64 { return "" }
+    if fp_opt != 0u64 {
+        let conn_ms = [0xB0u8, 0x04u8, 0u8, 0u8]
+        let recv_ms = [0x40u8, 0x06u8, 0u8, 0u8]
+        let _ = EngineHost.inet_set_opt(fp_opt, session, 2u32, conn_ms, 4u32)
+        let _ = EngineHost.inet_set_opt(fp_opt, session, 6u32, recv_ms, 4u32)
+    }
+    let req = EngineHost.inet_open_url(fp_url, session, c"https://api.github.com/repos/engrtarun/LitBrowser/releases/latest", c"", 0u32, 0x88800000u32, 0u64)
+    if req == 0u64 {
+        let _ = EngineHost.inet_close(fp_close, session)
+        return ""
+    }
+    let bytes = std.bytes.Bytes.new()
+    let chunk = [0u8; 4096]
+    let got = 0u32
+    let total = 0u64
+    let more = true
+    while more && total < 65536u64 {
+        got = 0u32
+        let ok = EngineHost.inet_read(fp_read, req, mut chunk, 4096u32, mut got)
+        if ok == 0i32 || got == 0u32 {
+            more = false
+        } else {
+            let n = got.to_u64()
+            let take = if total + n > 65536u64 { 65536u64 - total } else { n }
+            bytes.push_bytes(chunk[0u64..take])
+            total = total + take
+            if take < n { more = false }
+        }
+    }
+    let _ = EngineHost.inet_close(fp_close, req)
+    let _ = EngineHost.inet_close(fp_close, session)
+    return std.text.from_utf8_lossy(bytes.view_of())
+}
+
+fn open_release_page() needs { EngineHost } {
+    let m = EngineHost.load_library(c"shell32.dll")
+    if m == 0u64 { return }
+    let fp = EngineHost.get_proc(m, c"ShellExecuteA")
+    if fp == 0u64 { return }
+    let _ = EngineHost.shell_execute(fp, 0u64, c"open", c"https://github.com/engrtarun/LitBrowser/releases/latest", 0u64, 0u64, 1i32)
 }

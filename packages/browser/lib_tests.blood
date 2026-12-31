@@ -156,3 +156,17 @@ test "search engines encode queries and stay allowlisted" {
     // Default normalization still targets Google.
     assert normalize_url("how to test") == search_url_for("how to test", 0u64)
 }
+
+test "internal URLs are exact and agent tabs never clear private mode" {
+    assert is_allowed_url("about:start")
+    assert is_allowed_url("about:blank")
+    assert !is_allowed_url("about:start.evil")
+    assert !is_allowed_url("about:blank?track=1")
+    assert !is_allowed_url("https://")
+    assert !is_allowed_url("javascript:alert(1)")
+    let s = BrowserState.new()
+    s.private_mode = true
+    let id = s.open_grouped("Agent", "https://a.example", 1u64, true, "grp")
+    assert id == 1u64
+    assert s.private_mode
+}

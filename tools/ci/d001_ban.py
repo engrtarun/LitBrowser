@@ -18,11 +18,15 @@ FORBIDDEN_EXTS = {
     ".dylib", ".node",
 }
 ALLOWED_PREFIXES = ("tools/", "docs/", ".github/")
+# D-001 runtime allowlist: the Blood-built engine and Microsoft's WebView2 loader only.
+RUNTIME_ALLOW = {"litengine.dll", "WebView2Loader.dll"}
 ROOT = Path(__file__).resolve().parents[2]
 
 
 def is_forbidden(rel: str) -> bool:
     if rel.startswith(ALLOWED_PREFIXES):
+        return False
+    if "/" not in rel and rel in RUNTIME_ALLOW:
         return False
     suffix = Path(rel).suffix.lower()
     if rel.startswith("packages/engine/"):
@@ -32,6 +36,13 @@ def is_forbidden(rel: str) -> bool:
 
 
 def main() -> int:
+    if "--self-test" in sys.argv[1:]:
+        assert not is_forbidden("litengine.dll")
+        assert not is_forbidden("WebView2Loader.dll")
+        assert is_forbidden("evil.dll")
+        assert is_forbidden("sub/litengine.dll")
+        print("d001-ban self-test OK")
+        return 0
     names = [a for a in sys.argv[1:] if not a.startswith("-")]
     bad = [n for n in names if is_forbidden(n.replace("\\", "/"))]
     if bad:
