@@ -92,6 +92,8 @@ const UPDATE_ANIM_TOTAL_MS: u64 = 7600u64
 struct Palette {
     bg: ui.Color
     chrome: ui.Color
+    tabstrip: ui.Color
+    omnibox: ui.Color
     surface: ui.Color
     hover: ui.Color
     border: ui.Color
@@ -114,17 +116,20 @@ fn colr(hex: u32) -> ui.Color {
 fn pal(light: bool) -> Palette {
     if light {
         Palette {
-            bg: colr(0xF7F5F0), chrome: colr(0xFFFFFF), surface: colr(0xEFEBE3), hover: colr(0xE4DFD5),
+            bg: colr(0xF7F5F0), chrome: colr(0xFFFFFF), tabstrip: colr(0xEDE9E1), omnibox: colr(0xF4F1EB),
+            surface: colr(0xEFEBE3), hover: colr(0xE4DFD5),
             border: colr(0xD6D0C4), border_strong: colr(0xBDB5A6), text: colr(0x1C2025), text2: colr(0x4E5661),
             text3: colr(0x6B7480), accent: colr(0xC2410C), accent_hover: colr(0xA6370A), on_accent: colr(0xFFFFFF),
             accent_soft: colr(0xFBE5D6), danger: colr(0xB42318), link: colr(0xB03A0A),
         }
     } else {
+        // Locked 0.4.0 "Ember Dusk" tokens from theme_tokens (C:\Users\pocot\.opencode\plan\lit-0.4.0-plan.sqlite).
         Palette {
-            bg: colr(0x15171A), chrome: colr(0x1D2024), surface: colr(0x242930), hover: colr(0x2E353E),
-            border: colr(0x30363F), border_strong: colr(0x3D4652), text: colr(0xF3F5F7), text2: colr(0xB4BCC7),
-            text3: colr(0x8A94A2), accent: colr(0xFF8A4C), accent_hover: colr(0xFFA36B), on_accent: colr(0x15171A),
-            accent_soft: colr(0x3A2A22), danger: colr(0xFF6B6B), link: colr(0xFF9A66),
+            bg: colr(0x191817), chrome: colr(0x1B1917), tabstrip: colr(0x121110), omnibox: colr(0x11100F),
+            surface: colr(0x292623), hover: colr(0x332D27),
+            border: colr(0x39332D), border_strong: colr(0x39332D), text: colr(0xF3F0EB), text2: colr(0xB8B0A6),
+            text3: colr(0xB8B0A6), accent: colr(0xFF873A), accent_hover: colr(0xFF873A), on_accent: colr(0x191817),
+            accent_soft: colr(0x332D27), danger: colr(0xFF6470), link: colr(0xFF873A),
         }
     }
 }
@@ -612,7 +617,7 @@ fn draw(s: AppState, mut v: ui.View<Msg>) needs { EngineHost } {
     let secure = selected_url(s).starts_with("https://")
 
     let root_s = v.style(ui.Style { bg: .Some(c.bg) })
-    let titlebar_s = v.style(ui.Style { bg: .Some(c.chrome), pad: ui.Insets { left: 12.0, top: 0.0, right: 146.0, bottom: 0.0 } })
+    let titlebar_s = v.style(ui.Style { bg: .Some(c.tabstrip), pad: ui.Insets { left: 12.0, top: 0.0, right: 146.0, bottom: 0.0 } })
     let title_name_s = v.style(ui.Style { color: .Some(c.text), font: f_titlebar })
     let pill_s = v.style(ui.Style {
         bg: .Some(ui.Color.mix_srgb(c.chrome, c.accent, 0.16)),
@@ -623,12 +628,12 @@ fn draw(s: AppState, mut v: ui.View<Msg>) needs { EngineHost } {
         font: f_pill, text_align: .Some(.Left),
         pad: ui.Insets { left: 30.0, top: 0.0, right: 10.0, bottom: 0.0 },
     })
-    let strip_s = v.style(ui.Style { bg: .Some(c.bg), pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 0.0 } })
-    let tab_active_s = v.style(ui.Style { bg: .Some(c.chrome), color: .Some(c.text), font: f_small, radius: 9.0, pad: ui.Insets.xy(11.0, 7.0), border_w: 1.0, border: .Some(c.border) })
+    let strip_s = v.style(ui.Style { bg: .Some(c.tabstrip), pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 0.0 } })
+    let tab_active_s = v.style(ui.Style { bg: .Some(c.surface), color: .Some(c.text), font: f_titlebar, radius: 10.0, pad: ui.Insets.xy(11.0, 7.0) })
     let tab_idle_s = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(c.hover), color: .Some(c.text2), hover_color: .Some(c.text), font: f_small, radius: 9.0, pad: ui.Insets.xy(11.0, 7.0) })
     let tabx_s = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(c.hover), color: .Some(c.text3), hover_color: .Some(c.text), font: f_small, radius: 7.0, pad: ui.Insets.xy(8.0, 7.0) })
     let toolbar_s = v.style(ui.Style { bg: .Some(c.chrome), pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 6.0 } })
-    let urlbar_s = v.style(ui.Style { bg: .Some(c.surface), border: .Some(c.border), border_w: 1.0, radius: 12.0, pad: ui.Insets { left: 4.0, top: 0.0, right: 4.0, bottom: 0.0 } })
+    let urlbar_s = v.style(ui.Style { bg: .Some(c.omnibox), border: .Some(c.border), border_w: 1.0, radius: 12.0, pad: ui.Insets { left: 4.0, top: 0.0, right: 4.0, bottom: 0.0 } })
     let engine_btn_s = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(c.hover), pressed_bg: .Some(c.hover), radius: 9.0 })
     let field_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(c.text), font: f_body, pad: ui.Insets.xy(4.0, 0.0) })
     let go_s = v.style(ui.Style { bg: .Some(c.accent), hover_bg: .Some(c.accent_hover), pressed_bg: .Some(c.accent_hover), radius: 9.0 })
@@ -1148,6 +1153,7 @@ pub fn main() -> u8 {
                     }
                     runtime_ready = ready
                 }
+                write_startup_log(state.runtime.clone(), runtime_ready, fail_code)
                 if !runtime_ready {
                     runtime_failure_dialog(state.hwnd, fail_code)
                     return 1u8

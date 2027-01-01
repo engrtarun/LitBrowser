@@ -139,9 +139,19 @@ jobs:
           $text = Get-Content $p -Raw
           $text = [regex]::Replace($text, '(?m)^    version: "[^"]+"', "    version: `"$v`"")
           Set-Content -Path $p -Value $text -NoNewline
+          $m = 'packages/app/main.blood'
+          $mt = Get-Content $m -Raw
+          $mt = [regex]::Replace($mt, '(?m)^const APP_VERSION: str = "[^"]+"', "const APP_VERSION: str = `"$v`"")
+          Set-Content -Path $m -Value $mt -NoNewline
 
       - name: Build app
         run: blood build packages/app -o lit-browser.exe --release
+
+      - name: Verify version sync (package, app, tag, exe)
+        shell: pwsh
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: python tools/ci/version_sync.py --tag "$env:VERSION" --exe lit-browser.exe
 
       - name: Build engine
         working-directory: packages/engine

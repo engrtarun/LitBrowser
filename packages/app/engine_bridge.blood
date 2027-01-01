@@ -37,6 +37,11 @@ extern service EngineHost {
     @indirect fn fullscreen(fp: u64, st: u64) -> i32
     @indirect fn exit_page_fullscreen(fp: u64, st: u64) -> i32
     @indirect fn probe(fp: u64, mut out: [u8]) -> i32
+    @indirect fn k_get_env(fp: u64, name: std.ffi.CStr, @ptr mut buf: [u8], size: u32) -> u32
+    @indirect fn k_create_dir(fp: u64, @ptr path: [u8], sec: u64) -> i32
+    @indirect fn k_create_file(fp: u64, @ptr path: [u8], access: u32, share: u32, sec: u64, disp: u32, flags: u32, tmpl: u64) -> u64
+    @indirect fn k_write_file(fp: u64, h: u64, @ptr buf: [u8], len: u32, written: u64, ov: u64) -> i32
+    @indirect fn k_close(fp: u64, h: u64) -> i32
     @indirect fn back(fp: u64, st: u64) -> i32
     @indirect fn forward(fp: u64, st: u64) -> i32
     @indirect fn reload(fp: u64, st: u64) -> i32
@@ -54,6 +59,53 @@ fn runtime_failure_dialog(hwnd: u64, code: u8) needs { EngineHost } {
         c"WebView2 could not be started or the runtime is missing or too old.\n\nInstall or repair Microsoft Edge WebView2 Runtime, then start LIT Browser again:\nhttps://developer.microsoft.com/microsoft-edge/webview2/"
     }
     let _ = EngineHost.message_box(hwnd, text, caption, 0x00040010u32)
+}
+
+/// Best-effort startup log at %LOCALAPPDATA%\LITBrowser\startup.log. Never blocks startup.
+fn write_startup_log(runtime: str, ok: bool, code: u8) needs { EngineHost } {
+    let m = EngineHost.load_library(c"kernel32.dll")
+    if m == 0u64 { return }
+    let fp_env = EngineHost.get_proc(m, c"GetEnvironmentVariableA")
+    let fp_dir = EngineHost.get_proc(m, c"CreateDirectoryA")
+    let fp_create = EngineHost.get_proc(m, c"CreateFileA")
+    let fp_write = EngineHost.get_proc(m, c"WriteFile")
+    let fp_close = EngineHost.get_proc(m, c"CloseHandle")
+    if fp_env == 0u64 || fp_dir == 0u64 || fp_create == 0u64 || fp_write == 0u64 || fp_close == 0u64 { return }
+    let base = [0u8; 400]
+    let n = EngineHost.k_get_env(fp_env, c"LOCALAPPDATA", mut base, 400u32)
+    if n == 0u32 || n >= 400u32 { return }
+    let root = std.text.from_utf8_lossy(base[0u64..n.to_u64()])
+    let dir_s = std.text.concat(root.clone(), "\\LITBrowser")
+    let dir_b = std.text.into_bytes(move dir_s)
+    let dv = dir_b.view_of()
+    let dir = [0u8; 520]
+    let i = 0u64
+    while i < dv.len() && i < 518u64 { dir[i] = dv[i]; i = i + 1u64 }
+    dir[i] = 0u8
+    let _ = EngineHost.k_create_dir(fp_dir, dir, 0u64)
+    let path_s = std.text.concat(std.text.concat(root.clone(), "\\LITBrowser\\startup.log"), "")
+    let path_b = std.text.into_bytes(move path_s)
+    let pv = path_b.view_of()
+    let path = [0u8; 520]
+    let j = 0u64
+    while j < pv.len() && j < 518u64 { path[j] = pv[j]; j = j + 1u64 }
+    path[j] = 0u8
+    let msg = if ok {
+        std.text.concat(std.text.concat("startup ok: WebView2 Runtime ", runtime.clone()), "\n")
+    } else if code == 1u8 {
+        "startup failed: litengine.dll missing\n"
+    } else if code == 2u8 {
+        "startup failed: litengine.dll API missing\n"
+    } else {
+        "startup failed: WebView2 runtime missing or too old\n"
+    }
+    let mb = std.text.into_bytes(move msg)
+    let mv = mb.view_of()
+    // OPEN_ALWAYS (4), FILE_ATTRIBUTE_NORMAL (0x80); OPEN_EXISTING would drop old probes.
+    let h = EngineHost.k_create_file(fp_create, path, 0x40000000u32, 3u32, 0u64, 4u32, 0x80u32, 0u64)
+    if h == 0u64 || h == 0xFFFFFFFFFFFFFFFFu64 { return }
+    let _ = EngineHost.k_write_file(fp_write, h, mv, mv.len().to_u32(), 0u64, 0u64)
+    let _ = EngineHost.k_close(fp_close, h)
 }
 
 fn engine_navigate(fp: u64, ctx: u64, url: str) -> i32 needs { EngineHost } {

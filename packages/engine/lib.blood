@@ -737,7 +737,18 @@ fn wv_call(st: u64, slot: u64, mark_loading: bool) -> i32 needs { std.Unsafe, Co
             out[i] = rd8(scratch + 32u64 + i)
             i = i + 1u64
         }
-        rc = n.to_i32()
+        // Minimum runtime gate: the shell relies on WebView2 APIs present since Edge 110.
+        let major: u32 = 0u32
+        let di: u64 = 0u64
+        while di < n {
+            let d = rd8(scratch + 32u64 + di)
+            if d < 48u8 || d > 57u8 { di = n }
+            else {
+                major = major * 10u32 + (d - 48u8).to_u32()
+                di = di + 1u64
+            }
+        }
+        if major < 110u32 { rc = -10i32 } else { rc = n.to_i32() }
     } } }
     return rc
 }
