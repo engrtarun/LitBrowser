@@ -6,22 +6,38 @@ enum Msg {
     NewTab
     CloseTab(u64)
     SelectTab(u64)
+    NextTab
+    PrevTab
     Back
     Forward
     Reload
-    SleepIdle
-    WakeSelected
-    PinSelected
+    Stop
+    Tick
     ToggleEngineMenu
     CloseEngineMenu
+    ToggleMenu
+    CloseMenu
     RevertAddress
     PickEngine(u64)
+    ToggleTheme
+    SetDark
+    SetLight
+    FocusAddress
+    Fullscreen
+    FsKey
+    OpenSettings
+    OpenDownloads
+    OpenAbout
+    OpenHome
+    OpenUrl(str)
+    UpdateOpen
+    UpdateAnim
+    Quit
 }
 
 struct AppState {
     tabs: browser.BrowserState
     address: str
-    status: str
     pending: str
     nav_seq: u64
     last_seq: u64
@@ -29,12 +45,114 @@ struct AppState {
     fp_nav: u64
     fp_fit: u64
     fp_vis: u64
+    fp_snap: u64
+    fp_new_tab: u64
+    fp_fs: u64
+    fp_fs_exit: u64
+    fp_probe: u64
+    fp_back: u64
+    fp_fwd: u64
+    fp_reload: u64
+    fp_stop: u64
+    fp_close: u64
     engine: u64
     engine_menu: bool
+    menu_open: bool
+    page: u8
+    theme_light: bool
+    dirty_address: bool
+    can_back: bool
+    can_forward: bool
+    loading: bool
+    tick_on: bool
+    fullscreen: bool
+    fs_page: bool
+    fs_by_page: bool
+    fs_exit_wait: bool
+    f11_down: bool
+    esc_down: bool
+    fs_key_on: bool
+    runtime: str
+    hwnd: u64
+    update_checked: bool
+    update_state: u8
+    update_tag: str
+    update_ms: u64
+    anim_on: bool
+}
+
+const APP_VERSION: str = "0.4.0"
+const TITLEBAR_PT: f32 = 36.0
+const UPDATE_REVEAL_MS: u64 = 350u64
+const UPDATE_CYCLE_MS: u64 = 2400u64
+const UPDATE_RING_MS: u64 = 1500u64
+const UPDATE_ANIM_TOTAL_MS: u64 = 7600u64
+
+/// Locked 0.4.0 palette: warm charcoal + burnt apricot (dark), warm paper + burnt orange (light).
+struct Palette {
+    bg: ui.Color
+    chrome: ui.Color
+    tabstrip: ui.Color
+    omnibox: ui.Color
+    surface: ui.Color
+    hover: ui.Color
+    border: ui.Color
+    border_strong: ui.Color
+    text: ui.Color
+    text2: ui.Color
+    text3: ui.Color
+    accent: ui.Color
+    accent_hover: ui.Color
+    on_accent: ui.Color
+    accent_soft: ui.Color
+    danger: ui.Color
+    link: ui.Color
+}
+
+fn colr(hex: u32) -> ui.Color {
+    ui.Color.from_rgb(hex, 1.0)
+}
+
+fn pal(light: bool) -> Palette {
+    if light {
+        Palette {
+            bg: colr(0xF7F5F0), chrome: colr(0xFFFFFF), tabstrip: colr(0xEDE9E1), omnibox: colr(0xF4F1EB),
+            surface: colr(0xEFEBE3), hover: colr(0xE4DFD5),
+            border: colr(0xD6D0C4), border_strong: colr(0xBDB5A6), text: colr(0x1C2025), text2: colr(0x4E5661),
+            text3: colr(0x6B7480), accent: colr(0xC2410C), accent_hover: colr(0xA6370A), on_accent: colr(0xFFFFFF),
+            accent_soft: colr(0xFBE5D6), danger: colr(0xB42318), link: colr(0xB03A0A),
+        }
+    } else {
+        // Locked 0.4.0 "Ember Dusk" tokens from theme_tokens (C:\Users\pocot\.opencode\plan\lit-0.4.0-plan.sqlite).
+        Palette {
+            bg: colr(0x191817), chrome: colr(0x1B1917), tabstrip: colr(0x121110), omnibox: colr(0x11100F),
+            surface: colr(0x292623), hover: colr(0x332D27),
+            border: colr(0x39332D), border_strong: colr(0x39332D), text: colr(0xF3F0EB), text2: colr(0xB8B0A6),
+            text3: colr(0xB8B0A6), accent: colr(0xFF873A), accent_hover: colr(0xFF873A), on_accent: colr(0x191817),
+            accent_soft: colr(0x332D27), danger: colr(0xFF6470), link: colr(0xFF873A),
+        }
+    }
+}
+
+fn new_state() -> AppState {
+    AppState {
+        tabs: browser.BrowserState.new(), address: "", pending: "", nav_seq: 0u64, last_seq: 0u64,
+        ctx: 0u64, fp_nav: 0u64, fp_fit: 0u64, fp_vis: 0u64, fp_snap: 0u64, fp_new_tab: 0u64, fp_fs: 0u64, fp_fs_exit: 0u64, fp_probe: 0u64,
+        fp_back: 0u64, fp_fwd: 0u64, fp_reload: 0u64, fp_stop: 0u64, fp_close: 0u64,
+        engine: 0u64, engine_menu: false, menu_open: false, page: 0u8, theme_light: false,
+        dirty_address: false, can_back: false, can_forward: false, loading: false, tick_on: false,
+        fullscreen: false, fs_page: false, fs_by_page: false, fs_exit_wait: false, f11_down: false, esc_down: false, fs_key_on: false,
+        runtime: "", hwnd: 0u64, update_checked: false, update_state: 0u8, update_tag: "",
+        update_ms: 0u64, anim_on: false,
+    }
 }
 
 fn now_secs() -> u64 {
     std.perf.now_ns() / 1_000_000_000
+}
+
+fn now_ms() -> u64 {
+    std.perf.now_ns() / 1_000_000
 }
 
 /// Navigation boundary: normalize the address bar text, then only allow safe schemes.
@@ -42,17 +160,157 @@ fn navigation_target(address: str) -> str {
     navigation_target_for(address, 0u64)
 }
 
-/// Firefox-style navigation boundary: URL-like input navigates, anything else searches
-/// with the selected engine. Unsafe schemes are never navigated; they become search text.
 fn navigation_target_for(address: str, engine: u64) -> str {
     let url = browser.normalize_url_for(address, engine)
     if url.len() == 0u64 { return "" }
     if browser.is_allowed_url(url) { url } else { "about:blank" }
 }
 
-/// Blank internal documents show an empty address bar, as in Firefox.
 fn display_address(url: str) -> str {
-    if url == "about:blank" { "" } else { url.clone() }
+    if url == "about:blank" || url == "about:start" { "" } else { url.clone() }
+}
+
+fn is_web_url(url: str) -> bool {
+    url.starts_with("http://") || url.starts_with("https://")
+}
+
+fn selected_url(s: AppState) -> str {
+    if s.tabs.find_index(s.tabs.selected) is .Some(idx) {
+        return s.tabs.tabs[idx].url.clone()
+    }
+    ""
+}
+
+fn show_web(s: AppState) -> bool {
+    if s.page != 0u8 || s.engine_menu || s.menu_open { return false }
+    is_web_url(selected_url(s))
+}
+
+/// Cuts display text on a UTF-8 boundary and appends an ellipsis.
+fn short_text(text: str, max_bytes: u64) -> str {
+    if text.len() <= max_bytes { return text.clone() }
+    let end = max_bytes
+    while end > 0u64 {
+        let b = text.byte(end)
+        if (b & 0xC0u8) != 0x80u8 { break }
+        end = end - 1u64
+    }
+    if end == 0u64 { return "…".clone() }
+    "${text[0u64..end]}…"
+}
+
+fn tab_title(tab: browser.Tab) -> str {
+    if tab.title.len() == 0u64 { return "New Tab" }
+    let prefix = if tab.agent { "[agent] " } else if tab.pinned { "[pin] " } else { "" }
+    "${prefix}${short_text(tab.title, 22u64)}"
+}
+
+fn read_u32(buf: [u8; 2048], off: u64) -> u32 {
+    buf[off].to_u32() | (buf[off + 1u64].to_u32() << 8u32) | (buf[off + 2u64].to_u32() << 16u32) | (buf[off + 3u64].to_u32() << 24u32)
+}
+
+/// Pulls live URL/title/history/loading state from the engine into the app model.
+fn sync_engine(mut s: AppState) needs { EngineHost } {
+    if s.ctx == 0u64 || s.fp_snap == 0u64 { return }
+    let buf = [0u8; 2048]
+    let n = engine_snapshot(s.fp_snap, s.ctx, mut buf)
+    if n <= 10i32 { return }
+    let total = n.to_u64()
+    let ulen = read_u32(buf, 2u64).to_u64()
+    let tlen = read_u32(buf, 6u64).to_u64()
+    if 10u64 + ulen + tlen > total { return }
+    let url = std.text.from_utf8_lossy(buf[10u64..10u64 + ulen])
+    let title = std.text.from_utf8_lossy(buf[10u64 + ulen..10u64 + ulen + tlen])
+    let flags = buf[0u64]
+    s.can_back = (flags & 1u8) != 0u8
+    s.can_forward = (flags & 2u8) != 0u8
+    s.loading = (flags & 4u8) != 0u8
+    if url.len() == 0u64 { return }
+    if s.tabs.find_index(s.tabs.selected) is .Some(idx) {
+        let id = s.tabs.selected
+        let _ = s.tabs.sync_from_engine(id, url.clone(), title.clone(), now_secs())
+        if s.dirty_address || s.tabs.tabs[idx].url == "about:blank" { return }
+        s.address = display_address(url)
+    }
+}
+
+fn load_selected(mut s: AppState) {
+    if s.tabs.find_index(s.tabs.selected) is .Some(idx) {
+        let url = s.tabs.tabs[idx].url.clone()
+        s.address = display_address(url.clone())
+        if is_web_url(url) {
+            s.pending = url
+            s.nav_seq = s.nav_seq + 1u64
+        }
+    }
+}
+
+fn open_target(mut s: AppState, target: str) {
+    if target.len() == 0u64 { return }
+    s.page = 0u8
+    s.menu_open = false
+    s.engine_menu = false
+    s.dirty_address = false
+    s.can_back = false
+    s.can_forward = false
+    if !is_web_url(target) {
+        if s.tabs.tabs.len() == 0u64 || s.tabs.selected == 0u64 {
+            let _ = s.tabs.open("New Tab", target.clone(), now_secs())
+        } else {
+            let title = if target == "about:start" { "New Tab" } else { "" }
+            let _ = s.tabs.navigate(s.tabs.selected, target.clone(), title, now_secs())
+        }
+        s.address = ""
+        s.loading = false
+        return
+    }
+    if s.tabs.tabs.len() == 0u64 || s.tabs.selected == 0u64 {
+        let _ = s.tabs.open(target.clone(), target.clone(), now_secs())
+    } else if s.tabs.navigate(s.tabs.selected, target.clone(), "", now_secs()) {
+    }
+    s.pending = target.clone()
+    s.nav_seq = s.nav_seq + 1u64
+    s.address = target.clone()
+}
+
+/// Opens a WebView2 NewWindowRequested target as a selected in-app tab.
+fn open_new_tab_url(mut s: AppState, url: str) {
+    if !is_web_url(url) { return }
+    s.page = 0u8
+    s.menu_open = false
+    s.engine_menu = false
+    s.dirty_address = false
+    s.can_back = false
+    s.can_forward = false
+    let _ = s.tabs.open(url.clone(), url.clone(), now_secs())
+    s.pending = url.clone()
+    s.nav_seq = s.nav_seq + 1u64
+    s.address = url.clone()
+    s.loading = true
+}
+
+fn activate_tab(mut s: AppState, id: u64) {
+    if s.tabs.activate(id, now_secs()) {
+        s.page = 0u8
+        s.menu_open = false
+        s.dirty_address = false
+        s.can_back = false
+        s.can_forward = false
+        s.loading = false
+        load_selected(mut s)
+    }
+}
+
+fn step_tab(mut s: AppState, delta: i64) {
+    let n = s.tabs.tabs.len()
+    if n <= 1u64 { return }
+    let idx: u64 = 0u64
+    for i in 0..n {
+        if s.tabs.tabs[i].id == s.tabs.selected { idx = i }
+    }
+    let next = if delta > 0i64 { (idx + 1u64) % n } else { (idx + n - 1u64) % n }
+    let id = s.tabs.tabs[next].id
+    activate_tab(mut s, id)
 }
 
 priv const TAU: f32 = 6.2831853
@@ -111,14 +369,12 @@ fn disc(mut c: ui.canvas.Ctx, cx: f32, cy: f32, r: f32, col: ui.Color) {
 /// Vector brand-ish mark for the built-in engine at index `idx`, drawn in a 16x16 box.
 fn paint_engine(mut c: ui.canvas.Ctx, idx: u64) {
     if idx == 1u64 {
-        // Bing: teal lowercase b ribbon.
         let teal = ink(0x008373)
         thick_line(mut c, 5.0, 2.2, 5.0, 12.4, teal, 4u64)
         thick_arc(mut c, 8.2, 11.2, 3.4, -1.15, 3.5, teal, 3u64)
         return
     }
     if idx == 2u64 {
-        // DuckDuckGo: duck on orange-red disc.
         disc(mut c, 8.0, 8.0, 7.2, ink(0xDE5837))
         disc(mut c, 8.0, 10.9, 3.9, ink(0xFFFFFF))
         disc(mut c, 8.2, 6.2, 2.9, ink(0xFFFFFF))
@@ -127,7 +383,6 @@ fn paint_engine(mut c: ui.canvas.Ctx, idx: u64) {
         return
     }
     if idx == 3u64 {
-        // Perplexity: teal hexagon with inner diagonals.
         let teal = ink(0x20808D)
         let pts = [pnt(8.0, 1.9), pnt(13.4, 5.1), pnt(13.4, 10.9), pnt(8.0, 14.1), pnt(2.6, 10.9), pnt(2.6, 5.1), pnt(8.0, 1.9)]
         for k in 0..6u64 {
@@ -138,7 +393,6 @@ fn paint_engine(mut c: ui.canvas.Ctx, idx: u64) {
         return
     }
     if idx == 4u64 {
-        // Wikipedia: black W on white disc.
         disc(mut c, 8.0, 8.0, 7.0, ink(0xF8F9FA))
         let black = ink(0x111111)
         thick_line(mut c, 2.6, 5.2, 5.0, 10.8, black, 2u64)
@@ -148,7 +402,6 @@ fn paint_engine(mut c: ui.canvas.Ctx, idx: u64) {
         return
     }
     if idx == 5u64 {
-        // Brave: orange faceted shield.
         c.tri_solid(pnt(8.0, 1.6), pnt(14.6, 5.0), pnt(12.8, 12.2), ink(0xFB542B), 0u32)
         c.tri_solid(pnt(8.0, 1.6), pnt(1.4, 5.0), pnt(3.2, 12.2), ink(0xE03E1A), 0u32)
         c.tri_solid(pnt(3.2, 12.2), pnt(12.8, 12.2), pnt(8.0, 14.8), ink(0xC7371A), 0u32)
@@ -157,7 +410,6 @@ fn paint_engine(mut c: ui.canvas.Ctx, idx: u64) {
         return
     }
     if idx == 6u64 {
-        // Yahoo: purple Y with exclamation.
         let purple = ink(0x6001D2)
         thick_line(mut c, 2.4, 2.4, 7.4, 8.2, purple, 3u64)
         thick_line(mut c, 13.6, 2.4, 8.6, 8.2, purple, 3u64)
@@ -167,7 +419,6 @@ fn paint_engine(mut c: ui.canvas.Ctx, idx: u64) {
         return
     }
     if idx == 7u64 {
-        // Amazon: dark a and orange smile arrow.
         let dark = ink(0x232F3E)
         thick_arc(mut c, 7.2, 7.0, 2.9, 0.5, 5.9, dark, 3u64)
         thick_line(mut c, 10.1, 4.2, 10.1, 9.8, dark, 3u64)
@@ -177,7 +428,6 @@ fn paint_engine(mut c: ui.canvas.Ctx, idx: u64) {
         return
     }
     if idx == 8u64 {
-        // Ecosia: white tree on green disc.
         disc(mut c, 8.0, 8.0, 7.0, ink(0x008055))
         let white = ink(0xFFFFFF)
         c.tri_solid(pnt(8.0, 2.8), pnt(4.4, 8.2), pnt(11.6, 8.2), white, 0u32)
@@ -186,14 +436,12 @@ fn paint_engine(mut c: ui.canvas.Ctx, idx: u64) {
         return
     }
     if idx == 9u64 {
-        // Startpage: white magnifier on blue disc.
         disc(mut c, 8.0, 8.0, 7.0, ink(0x2F6FDE))
         let white = ink(0xFFFFFF)
         thick_arc(mut c, 6.8, 6.8, 2.9, 0.0, 6.0, white, 2u64)
         thick_line(mut c, 8.9, 8.9, 11.6, 11.6, white, 2u64)
         return
     }
-    // Google: four-color G with blue bar.
     let blue = ink(0x4285F4)
     thick_arc(mut c, 8.0, 8.0, 5.4, -2.443, -0.785, ink(0xEA4335), 3u64)
     thick_arc(mut c, 8.0, 8.0, 5.4, -0.785, 0.524, blue, 3u64)
@@ -202,306 +450,722 @@ fn paint_engine(mut c: ui.canvas.Ctx, idx: u64) {
     thick_line(mut c, 8.0, 8.2, 13.3, 8.2, blue, 3u64)
 }
 
+/// Reads a quoted string field from a small JSON object slice (enough for the release API body).
+fn json_string(text: str, key: str) -> str {
+    let at = text.find(key) ?? u64.MAX
+    if at == u64.MAX { return "" }
+    let n = text.len()
+    let i = at + key.len()
+    while i < n && text.byte(i) != 34u8 { i = i + 1u64 }
+    if i >= n { return "" }
+    let start = i + 1u64
+    let j = start
+    while j < n {
+        let b = text.byte(j)
+        if b == 92u8 {
+            j = j + 2u64
+        } else if b == 34u8 {
+            return text[start..j].clone()
+        } else {
+            j = j + 1u64
+        }
+    }
+    ""
+}
+
+fn version_digits(s: str) -> u64 {
+    let end = 0u64
+    while end < s.len() {
+        let ch = s.byte(end)
+        if ch < 48u8 || ch > 57u8 { break }
+        end = end + 1u64
+    }
+    if end == 0u64 { return 0u64 }
+    return std.num.parse_u64(s[0u64..end]) ?? 0u64
+}
+
+/// Semver comparison key; pre-release/build suffixes stop at the first non-digit.
+fn version_code(tag: str) -> u64 {
+    let t = tag.trim()
+    let body = if t.starts_with("v") || t.starts_with("V") { t[1u64..t.len()].clone() } else { t.clone() }
+    let parts = body.split(".")
+    if parts.len() < 3u64 { return 0u64 }
+    return version_digits(parts[0]) * 1_000_000u64 + version_digits(parts[1]) * 1_000u64 + version_digits(parts[2])
+}
+
+fn ease_out_back(t: f32) -> f32 {
+    let x = if t < 0.0 { 0.0 } else if t > 1.0 { 1.0 } else { t }
+    let c1: f32 = 1.70158
+    let c3: f32 = c1 + 1.0
+    let u = x - 1.0
+    return 1.0 + c3 * u * u * u + c1 * u * u
+}
+
+fn update_reveal_t(s: AppState) -> f32 {
+    if s.update_ms == 0u64 { return 0.0 }
+    let now = now_ms()
+    if now <= s.update_ms { return 0.0 }
+    let elapsed = now - s.update_ms
+    if elapsed >= UPDATE_REVEAL_MS { return 1.0 }
+    return elapsed.to_f32() / UPDATE_REVEAL_MS.to_f32()
+}
+
+fn update_pill_label(s: AppState) -> str {
+    if s.update_state != 1u8 { return "" }
+    "Update ${s.update_tag}"
+}
+
+fn update_pill_width(s: AppState) -> f32 {
+    if s.update_state != 1u8 || s.update_ms == 0u64 { return 0.0 }
+    let label = update_pill_label(s)
+    let target = 30.0 + label.len().to_f32() * 6.5 + 12.0
+    return 28.0 + (target - 28.0) * ease_out_back(update_reveal_t(s))
+}
+
+/// Blocking once-per-launch release check on the first Tick. Failures are silent.
+fn check_update(mut s: AppState) needs { EngineHost } {
+    if s.update_checked { return }
+    s.update_checked = true
+    let body = fetch_latest_release()
+    if body.len() == 0u64 { return }
+    let tag = json_string(body, "\"tag_name\"")
+    if tag.len() == 0u64 { return }
+    if version_code(tag) <= version_code(APP_VERSION) { return }
+    s.update_tag = if tag.starts_with("v") || tag.starts_with("V") { tag.clone() } else { "v${tag}" }
+    s.update_ms = now_ms()
+    s.update_state = 1u8
+    s.anim_on = false
+}
+
+/// Update pill art: download arrow plus one expanding attention-ring pulse per cycle.
+fn paint_update(mut c: ui.canvas.Ctx, h: f32, accent: ui.Color, accent_hover: ui.Color, reveal_t: f32, elapsed: u64, hovered: bool) {
+    let cx = 14.0
+    let cy = h * 0.5
+    if elapsed < UPDATE_ANIM_TOTAL_MS {
+        let cyc = elapsed % UPDATE_CYCLE_MS
+        if cyc < UPDATE_RING_MS {
+            let p = cyc.to_f32() / UPDATE_RING_MS.to_f32()
+            let inv = 1.0 - p
+            let r = 10.6 + 2.4 * (1.0 - inv * inv)
+            thick_arc(mut c, cx, cy, r, 0.0, TAU, ui.Color.with_alpha(accent, 0.65 * inv), 2u64)
+        }
+    }
+    let alpha = if reveal_t < 0.0 { 0.0 } else if reveal_t > 1.0 { 1.0 } else { reveal_t }
+    if alpha > 0.05 {
+        let base = if hovered { accent_hover } else { accent }
+        let col = ui.Color.with_alpha(base, alpha)
+        thick_line(mut c, cx, cy - 4.0, cx, cy + 4.0, col, 3u64)
+        thick_line(mut c, cx - 3.2, cy + 0.8, cx, cy + 4.0, col, 2u64)
+        thick_line(mut c, cx + 3.2, cy + 0.8, cx, cy + 4.0, col, 2u64)
+    }
+}
+
+fn enter_fullscreen(mut s: AppState) {
+    if s.fullscreen { return }
+    s.fullscreen = true
+    s.fs_by_page = false
+    s.fs_exit_wait = false
+    s.menu_open = false
+    s.engine_menu = false
+}
+
+fn leave_fullscreen(mut s: AppState) {
+    if !s.fullscreen { return }
+    s.fullscreen = false
+    s.fs_by_page = false
+}
+
+/// Leaves native fullscreen and tells the page to drop its own fullscreen flag too.
+fn exit_fullscreen_with_page(mut s: AppState) needs { EngineHost } {
+    if !s.fullscreen { return }
+    if s.fs_page {
+        s.fs_exit_wait = true
+        let _ = engine_exit_page_fullscreen(s.fp_fs_exit, s.ctx)
+    }
+    leave_fullscreen(mut s)
+}
+
 fn draw(s: AppState, mut v: ui.View<Msg>) needs { EngineHost } {
-    // Shrink the web view below the picker while the engine menu is open.
-    let fit_top = if s.engine_menu { 478u32 } else { 86u32 }
-    let _ = engine_fit(s.fp_fit, s.ctx, fit_top, 30u32)
-    let theme = ui.tokens.Theme.Dark
-    // Firefox-like dark chrome palette.
-    let c_bg = ui.Color.from_rgb(0x1C1B22, 1.0)
-    let c_chrome = ui.Color.from_rgb(0x2B2A33, 1.0)
-    let c_surface = ui.Color.from_rgb(0x42414D, 1.0)
-    let c_urlbar = ui.Color.from_rgb(0x3A3944, 1.0)
-    let c_border = ui.Color.from_rgb(0x52525E, 1.0)
-    let c_text = ui.Color.from_rgb(0xFBFBFE, 1.0)
-    let c_muted = ui.Color.from_rgb(0xBFBFC9, 1.0)
-    let c_accent = ui.Color.from_rgb(0xE8622D, 1.0)
-    let c_accent_hover = ui.Color.from_rgb(0xFF8A3D, 1.0)
-    let c_link = ui.Color.from_rgb(0xFFB070, 1.0)
+    let c = pal(s.theme_light)
+    let theme = if s.theme_light { ui.tokens.Theme.Light } else { ui.tokens.Theme.Dark }
+    let web = show_web(s)
+    let fit_top: u32 = if s.fullscreen { 0u32 } else { 124u32 }
+    let _ = engine_fit(s.fp_fit, s.ctx, fit_top, 0u32)
+    let _ = engine_set_visible(s.fp_vis, s.ctx, web)
 
-    let f_small = ui.Font.sized(11.0, 0u8)
-    let f_body = ui.Font.sized(13.0, 0u8)
-    let f_head = ui.Font.sized(26.0, 1u8)
-
-    let eng = browser.engine_at(s.engine)
-    let placeholder = "Search with ${eng.name} or enter address"
-    let secure = false
-    if s.tabs.find_index(s.tabs.selected) is .Some(idx) {
-        if s.tabs.tabs[idx].url.starts_with("https://") { secure = true }
+    let update_on = s.update_state == 1u8 && s.update_ms != 0u64
+    let now = now_ms()
+    let update_elapsed = if update_on && now > s.update_ms { now - s.update_ms } else { 0u64 }
+    let update_reveal = update_reveal_t(s)
+    let pill_w = update_pill_width(s)
+    if s.fullscreen {
+        let _ = sync_titlebar_cutout(s.hwnd, 0.0, 0.0)
+    } else {
+        let _ = sync_titlebar_cutout(s.hwnd, pill_w, TITLEBAR_PT)
     }
 
-    let root_s = v.style(ui.Style { bg: .Some(c_bg) })
-    let strip_s = v.style(ui.Style { bg: .Some(c_bg), pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 0.0 } })
-    let tab_active_s = v.style(ui.Style { bg: .Some(c_chrome), color: .Some(c_text), font: f_body, radius: 8.0, pad: ui.Insets.xy(12.0, 7.0), border_w: 1.0, border: .Some(c_border) })
-    let tab_idle_s = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(c_surface), color: .Some(c_muted), hover_color: .Some(c_text), font: f_body, radius: 8.0, pad: ui.Insets.xy(12.0, 7.0) })
-    let tabx_s = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(c_surface), color: .Some(c_muted), hover_color: .Some(c_text), font: f_body, radius: 6.0, pad: ui.Insets.xy(8.0, 7.0) })
-    let toolbar_s = v.style(ui.Style { bg: .Some(c_chrome), pad: ui.Insets { left: 8.0, top: 7.0, right: 8.0, bottom: 7.0 } })
-    let urlbar_s = v.style(ui.Style { bg: .Some(c_urlbar), border: .Some(c_border), border_w: 1.0, radius: 17.0, pad: ui.Insets { left: 4.0, top: 0.0, right: 2.0, bottom: 0.0 } })
-    let engine_btn_s = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(c_border), pressed_bg: .Some(c_border), radius: 13.0 })
-    let field_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(c_text), font: f_body, pad: ui.Insets.xy(4.0, 0.0) })
-    let go_s = v.style(ui.Style { bg: .Some(c_accent), hover_bg: .Some(c_accent_hover), pressed_bg: .Some(c_accent_hover), radius: 12.0 })
-    let stage_s = v.style(ui.Style { bg: .Some(c_bg), pad: ui.Insets.all(24.0) })
-    let card_s = v.style(ui.Style { bg: .Some(c_chrome), border: .Some(c_border), border_w: 1.0, radius: 12.0, pad: ui.Insets.all(24.0) })
-    let head_s = v.style(ui.Style { color: .Some(c_text), font: f_head })
-    let body_s = v.style(ui.Style { color: .Some(c_muted), font: f_body })
-    let link_s = v.style(ui.Style { color: .Some(c_link), font: f_body })
-    let status_s = v.style(ui.Style { color: .Some(c_muted), font: f_small })
-    let statusbar_s = v.style(ui.Style { bg: .Some(c_chrome), pad: ui.Insets { left: 12.0, top: 4.0, right: 8.0, bottom: 4.0 } })
-    let overlay_pad_s = v.style(ui.Style { pad: ui.Insets { left: 8.0, top: 0.0, right: 0.0, bottom: 0.0 } })
-    let menu_stage_s = v.style(ui.Style { bg: .Some(c_bg), pad: ui.Insets.zero() })
-    let menu_anchor_s = v.style(ui.Style { bg: .Some(c_bg), pad: ui.Insets { left: 112.0, top: 8.0, right: 0.0, bottom: 0.0 } })
-    let menu_backdrop_s = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()), pad: ui.Insets.zero() })
-    let menu_panel_s = v.style(ui.Style { bg: .Some(c_surface), border: .Some(c_border), border_w: 1.0, radius: 10.0, pad: ui.Insets.all(5.0), shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.35 })
-    let menu_hdr_s = v.style(ui.Style { color: .Some(c_muted), font: f_small, pad: ui.Insets { left: 10.0, top: 6.0, right: 8.0, bottom: 4.0 } })
-    let row_s = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(c_border), pressed_bg: .Some(c_border), color: .Some(c_text), font: f_body, radius: 6.0, pad: ui.Insets { left: 34.0, top: 7.0, right: 10.0, bottom: 9.0 } })
-    let row_sel_s = v.style(ui.Style { bg: .Some(c_chrome), hover_bg: .Some(c_border), pressed_bg: .Some(c_border), color: .Some(c_text), font: f_body, radius: 6.0, pad: ui.Insets { left: 34.0, top: 7.0, right: 10.0, bottom: 9.0 } })
+    let f_titlebar = ui.Font.sized(12.0, 1u8)
+    let f_pill = ui.Font.sized(11.5, 1u8)
+    let f_display = ui.Font.sized(32.0, 1u8)
+    let f_title = ui.Font.sized(23.0, 1u8)
+    let f_h2 = ui.Font.sized(15.0, 1u8)
+    let f_body = ui.Font.sized(13.0, 0u8)
+    let f_small = ui.Font.sized(12.0, 0u8)
+    let f_tiny = ui.Font.sized(11.0, 0u8)
+
+    let eng = browser.engine_at(s.engine)
+    let secure = selected_url(s).starts_with("https://")
+
+    let root_s = v.style(ui.Style { bg: .Some(c.bg) })
+    let titlebar_s = v.style(ui.Style { bg: .Some(c.tabstrip), pad: ui.Insets { left: 12.0, top: 0.0, right: 146.0, bottom: 0.0 } })
+    let title_name_s = v.style(ui.Style { color: .Some(c.text), font: f_titlebar })
+    let pill_s = v.style(ui.Style {
+        bg: .Some(ui.Color.mix_srgb(c.chrome, c.accent, 0.16)),
+        hover_bg: .Some(ui.Color.mix_srgb(c.chrome, c.accent, 0.26)),
+        pressed_bg: .Some(ui.Color.mix_srgb(c.chrome, c.accent, 0.36)),
+        color: .Some(c.accent), hover_color: .Some(c.accent_hover),
+        border: .Some(ui.Color.with_alpha(c.accent, 0.35)), border_w: 1.0, radius: 13.0,
+        font: f_pill, text_align: .Some(.Left),
+        pad: ui.Insets { left: 30.0, top: 0.0, right: 10.0, bottom: 0.0 },
+    })
+    let strip_s = v.style(ui.Style { bg: .Some(c.tabstrip), pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 0.0 } })
+    let tab_active_s = v.style(ui.Style { bg: .Some(c.surface), color: .Some(c.text), font: f_titlebar, radius: 10.0, pad: ui.Insets.xy(11.0, 7.0) })
+    let tab_idle_s = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(c.hover), color: .Some(c.text2), hover_color: .Some(c.text), font: f_small, radius: 9.0, pad: ui.Insets.xy(11.0, 7.0) })
+    let tabx_s = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(c.hover), color: .Some(c.text3), hover_color: .Some(c.text), font: f_small, radius: 7.0, pad: ui.Insets.xy(8.0, 7.0) })
+    let toolbar_s = v.style(ui.Style { bg: .Some(c.chrome), pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 6.0 } })
+    let urlbar_s = v.style(ui.Style { bg: .Some(c.omnibox), border: .Some(c.border), border_w: 1.0, radius: 12.0, pad: ui.Insets { left: 4.0, top: 0.0, right: 4.0, bottom: 0.0 } })
+    let engine_btn_s = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(c.hover), pressed_bg: .Some(c.hover), radius: 9.0 })
+    let field_st = v.style(ui.Style { bg: .Some(ui.Color.clear()), color: .Some(c.text), font: f_body, pad: ui.Insets.xy(4.0, 0.0) })
+    let go_s = v.style(ui.Style { bg: .Some(c.accent), hover_bg: .Some(c.accent_hover), pressed_bg: .Some(c.accent_hover), radius: 9.0 })
+    let menu_btn_s = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(c.hover), pressed_bg: .Some(c.hover), color: .Some(c.text2), hover_color: .Some(c.text), font: f_small, radius: 9.0, pad: ui.Insets.xy(10.0, 7.0) })
+    let stage_s = v.style(ui.Style { bg: .Some(c.bg) })
+    let page_s = v.style(ui.Style { bg: .Some(c.bg), pad: ui.Insets { left: 24.0, top: 22.0, right: 24.0, bottom: 20.0 } })
+    let card_s = v.style(ui.Style { bg: .Some(c.surface), border: .Some(c.border), border_w: 1.0, radius: 14.0, pad: ui.Insets.all(16.0) })
+    let display_s = v.style(ui.Style { color: .Some(c.text), font: f_display })
+    let title_s = v.style(ui.Style { color: .Some(c.text), font: f_title })
+    let h2_s = v.style(ui.Style { color: .Some(c.text), font: f_h2 })
+    let body_s = v.style(ui.Style { color: .Some(c.text2), font: f_body })
+    let body_strong_s = v.style(ui.Style { color: .Some(c.text), font: f_body })
+    let small_s = v.style(ui.Style { color: .Some(c.text3), font: f_small })
+    let tiny_s = v.style(ui.Style { color: .Some(c.text3), font: f_tiny })
+    let link_s = v.style(ui.Style { color: .Some(c.link), font: f_body })
+    let danger_s = v.style(ui.Style { color: .Some(c.danger), font: f_body })
+    let chip_s = v.style(ui.Style { bg: .Some(c.accent_soft), hover_bg: .Some(c.surface), pressed_bg: .Some(c.hover), color: .Some(c.accent), hover_color: .Some(c.accent_hover), font: f_small, radius: 10.0, pad: ui.Insets.xy(14.0, 8.0) })
+    let opt_s = v.style(ui.Style { bg: .Some(c.surface), hover_bg: .Some(c.hover), pressed_bg: .Some(c.hover), color: .Some(c.text2), hover_color: .Some(c.text), font: f_small, radius: 10.0, pad: ui.Insets.xy(14.0, 8.0) })
+    let opt_on_s = v.style(ui.Style { bg: .Some(c.accent_soft), hover_bg: .Some(c.accent_soft), pressed_bg: .Some(c.accent_soft), color: .Some(c.accent), font: f_small, radius: 10.0, pad: ui.Insets.xy(14.0, 8.0) })
+    let engine_row_s = v.style(ui.Style { bg: .Some(c.surface), hover_bg: .Some(c.hover), pressed_bg: .Some(c.hover), color: .Some(c.text), hover_color: .Some(c.accent), font: f_body, radius: 9.0, pad: ui.Insets.xy(12.0, 8.0) })
+    let menu_stage_s = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets { left: 112.0, top: 8.0, right: 0.0, bottom: 0.0 } })
+    let menu_anchor_s = v.style(ui.Style { bg: .Some(ui.Color.clear()), pad: ui.Insets { left: 0.0, top: 6.0, right: 12.0, bottom: 0.0 } })
+    let menu_panel_s = v.style(ui.Style { bg: .Some(c.surface), border: .Some(c.border), border_w: 1.0, radius: 14.0, pad: ui.Insets.all(6.0), shadow_blur: 20.0, shadow_dy: 8.0, shadow_alpha: 0.35 })
+    let menu_hdr_s = v.style(ui.Style { color: .Some(c.text3), font: f_small, pad: ui.Insets { left: 10.0, top: 6.0, right: 8.0, bottom: 4.0 } })
+    let menu_row_s = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(c.hover), pressed_bg: .Some(c.hover), color: .Some(c.text), hover_color: .Some(c.text), font: f_body, radius: 9.0, pad: ui.Insets { left: 12.0, top: 8.0, right: 12.0, bottom: 8.0 } })
+    let menu_row_danger_s = v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(c.hover), pressed_bg: .Some(c.hover), color: .Some(c.danger), font: f_body, radius: 9.0, pad: ui.Insets { left: 12.0, top: 8.0, right: 12.0, bottom: 8.0 } })
 
     v.col("root", ui.Box { h: .Fill, w: .Fill, gap: 0.0, style: root_s }) { mut v =>
+        if s.fullscreen {
+            v.spacer("fs_fill", ui.Sizing.fill(), ui.Sizing.fill())
+        } else {
+        v.key(.F { n: 5u8 }, ui.Mods {}, Msg.Reload)
+        v.key(.F { n: 9u8 }, ui.Mods {}, Msg.Tick)
+        v.key(.Char { ch: 116u32 }, ui.Mods { ctrl: true }, Msg.NewTab)
+        v.key(.Char { ch: 119u32 }, ui.Mods { ctrl: true }, Msg.CloseTab(s.tabs.selected))
+        v.key(.Char { ch: 108u32 }, ui.Mods { ctrl: true }, Msg.FocusAddress)
+        v.key(.Char { ch: 114u32 }, ui.Mods { ctrl: true }, Msg.Reload)
+        v.key(.Char { ch: 114u32 }, ui.Mods { ctrl: true, shift: true }, Msg.Reload)
+        v.key(.Tab, ui.Mods { ctrl: true }, Msg.NextTab)
+        v.key(.Tab, ui.Mods { ctrl: true, shift: true }, Msg.PrevTab)
+        v.key(.Left, ui.Mods { opt: true }, Msg.Back)
+        v.key(.Right, ui.Mods { opt: true }, Msg.Forward)
+        v.key(.Home, ui.Mods { opt: true }, Msg.OpenHome)
         v.key(.Enter, ui.Mods {}, Msg.Go)
-        v.key(.Escape, ui.Mods {}, if s.engine_menu { Msg.CloseEngineMenu } else { Msg.RevertAddress })
-        // Tab strip: tabs, close buttons, new-tab plus.
+        v.key(.Escape, ui.Mods {}, Msg.RevertAddress)
+
+        // Unified title bar: brand on the left, update pill just left of the host caption buttons.
+        v.row("titlebar", ui.Box { h: .Fixed { pt: TITLEBAR_PT }, w: .Fill, gap: 8.0, align: .Center, style: titlebar_s }) { mut v =>
+            v.canvas("title_mark", ui.Size { w: 18.0, h: 18.0 }, |mut cv, _| paint_mark_small(mut cv, c_brand(s.theme_light), if s.theme_light { colr(0xFFFFFF) } else { colr(0x1D2024) }))
+            v.text("title_name", "LIT Browser", title_name_s)
+            v.spacer("title_gap", ui.Sizing.fill(), ui.Sizing.fill())
+            if update_on {
+                let pill_id = v.id_at("update_wrap", 0u64)
+                let show_label = if update_reveal > 0.35 { update_pill_label(s) } else { "" }
+                v.stack("update_wrap", ui.Box { w: .Fixed { pt: pill_w }, h: .Fixed { pt: 26.0 }, align: .Center, justify: .Center }) { mut v =>
+                    v.button_box("hit", show_label, ui.Sizing.fill(), ui.Sizing.fill(), pill_s, Msg.UpdateOpen)
+                    let hov = v.hover_within(pill_id)
+                    v.canvas("art", ui.Size { w: pill_w, h: 26.0 }, |mut cv, _| paint_update(mut cv, 26.0, c.accent, c.accent_hover, update_reveal, update_elapsed, hov))
+                }
+            }
+        }
+
+        // Tab strip.
         v.row("tabstrip", ui.Box { h: .Hug, w: .Fill, gap: 4.0, align: .End, style: strip_s }) { mut v =>
             let n = s.tabs.tabs.len()
             for i in 0..n {
                 let tab = s.tabs.tabs[i]
                 let ts = if tab.id == s.tabs.selected { tab_active_s } else { tab_idle_s }
-                let marker = if tab.agent { "? " } else if tab.pinned { " " } else { "" }
-                let label = "${marker}${tab.title}"
-                v.button_box("tab_${tab.id}", label, ui.Sizing.hug(), ui.Sizing.fixed(32.0), ts, Msg.SelectTab(tab.id))
-                v.button_box("tabx_${tab.id}", "x", ui.Sizing.hug(), ui.Sizing.fixed(32.0), tabx_s, Msg.CloseTab(tab.id))
+                v.button_box("tab_${tab.id}", tab_title(tab), ui.Sizing.hug(), ui.Sizing.fixed(34.0), ts, Msg.SelectTab(tab.id))
+                v.button_box("tabx_${tab.id}", "×", ui.Sizing.hug(), ui.Sizing.fixed(34.0), tabx_s, Msg.CloseTab(tab.id))
             }
             ui.kit.icon_button(mut v, "newtab", "New tab", "plus", .Sm, .Ghost, theme, Msg.NewTab)
         }
-        // Navigation toolbar: back / forward / reload icon buttons, Firefox-style pill address bar.
-        v.row("toolbar", ui.Box { h: .Hug, w: .Fill, gap: 4.0, align: .Center, style: toolbar_s }) { mut v =>
+
+        // Navigation toolbar with pill omnibox.
+        v.row("toolbar", ui.Box { h: .Hug, w: .Fill, gap: 6.0, align: .Center, style: toolbar_s }) { mut v =>
             ui.kit.icon_button(mut v, "back", "Back", "arrow.left", .Md, .Ghost, theme, Msg.Back)
             ui.kit.icon_button(mut v, "fwd", "Forward", "arrow.right", .Md, .Ghost, theme, Msg.Forward)
-            ui.kit.icon_button(mut v, "reload", "Reload", "arrow.clockwise", .Md, .Ghost, theme, Msg.Reload)
-            v.row("addrw", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 }, gap: 2.0, align: .Center, style: urlbar_s }) { mut v =>
+            if s.loading {
+                ui.kit.icon_button(mut v, "stop", "Stop", "xmark", .Md, .Ghost, theme, Msg.Stop)
+            } else {
+                ui.kit.icon_button(mut v, "reload", "Reload", "arrow.clockwise", .Md, .Ghost, theme, Msg.Reload)
+            }
+            ui.kit.icon_button(mut v, "home", "Home", "house", .Md, .Ghost, theme, Msg.OpenHome)
+            v.row("addrw", ui.Box { w: .Fill, h: .Fixed { pt: 36.0 }, gap: 2.0, align: .Center, style: urlbar_s }) { mut v =>
                 v.stack("engine_btn", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 } }) { mut v =>
                     v.button_box("hit", "", ui.Sizing.fill(), ui.Sizing.fill(), engine_btn_s, Msg.ToggleEngineMenu)
                     v.row("ebody", ui.Box { w: .Fill, h: .Fill, gap: 1.0, align: .Center, justify: .Center }) { mut v =>
                         v.canvas("icon", ui.Size { w: 16.0, h: 16.0 }, |mut c, _| paint_engine(mut c, s.engine))
-                        v.icon("chev", "chevron.down", ui.Size { w: 9.0, h: 9.0 }, ui.IconSpec { pt_size: 8.0, tint: .Color { color: c_muted } })
+                        v.icon("chev", "chevron.down", ui.Size { w: 9.0, h: 9.0 }, ui.IconSpec { pt_size: 8.0, tint: .Color { color: c.text3 } })
                     }
                 }
-                v.field("address", placeholder, s.address, ui.FieldSpec { h: ui.Sizing.Fixed { pt: 32.0 }, style: field_st }, |move text| Msg.Changed(text))
+                v.field("address", "Search with ${eng.name} or enter address", s.address, ui.FieldSpec { h: ui.Sizing.Fixed { pt: 32.0 }, style: field_st }, |move text| Msg.Changed(text))
                 if secure {
-                    v.system_symbol("site_lock", "lock.fill", 16.0, 12.0, 0u8, .Color { color: c_muted })
+                    v.system_symbol("site_lock", "lock.fill", 16.0, 12.0, 0u8, .Color { color: c.text3 })
                 } else {
-                    v.system_symbol("site_lock", "globe", 16.0, 13.0, 0u8, .Color { color: c_muted })
+                    v.system_symbol("site_lock", "globe", 16.0, 13.0, 0u8, .Color { color: c.text3 })
                 }
-                v.stack("go_btn", ui.Box { w: .Fixed { pt: 26.0 }, h: .Fixed { pt: 26.0 } }) { mut v =>
+                v.stack("go_btn", ui.Box { w: .Fixed { pt: 28.0 }, h: .Fixed { pt: 28.0 } }) { mut v =>
                     v.button_box("hit", "", ui.Sizing.fill(), ui.Sizing.fill(), go_s, Msg.Go)
                     v.col("gbody", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
-                        v.system_symbol("icon", "arrow.right", 14.0, 12.0, 1u8, .Color { color: c_text })
+                        v.system_symbol("icon", "arrow.right", 14.0, 12.0, 1u8, .Color { color: c.on_accent })
                     }
                 }
             }
+            v.button_box("menu_btn", "Menu", ui.Sizing.hug(), ui.Sizing.fixed(32.0), menu_btn_s, Msg.ToggleMenu)
         }
-        // Content stage (engine view mounts here) or engine picker while the menu is open.
+
+        // Content stage: overlays, internal pages, NTP, or the mounted WebView surface.
         if s.engine_menu {
-            v.col("stage_menu", ui.Box { h: .Fill, w: .Fill, gap: 0.0, style: menu_anchor_s }) { mut v =>
-                v.col("engine_panel", ui.Box { w: .Fixed { pt: 330.0 }, h: .Fixed { pt: 380.0 }, gap: 0.0, style: menu_panel_s }) { mut v =>
-                        v.text("engine_hdr", "Search with:", menu_hdr_s)
-                        let cnt = browser.engine_count()
-                        for i in 0..cnt {
-                            let reng = browser.engine_at(i)
-                            let rs = if i == s.engine { row_sel_s } else { row_s }
-                            v.stack("erow_${i}", ui.Box { w: .Fill, h: .Fixed { pt: 34.0 } }) { mut v =>
-                                v.button_box("hit", reng.name, ui.Sizing.fill(), ui.Sizing.fill(), rs, Msg.PickEngine(i))
-                                v.row("ebody", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .SpaceBetween, style: overlay_pad_s }) { mut v =>
-                                    v.canvas("icon", ui.Size { w: 16.0, h: 16.0 }, |mut c, _| paint_engine(mut c, i))
-                                    if i == s.engine {
-                                        v.icon("chk", "checkmark", ui.Size { w: 14.0, h: 14.0 }, ui.IconSpec { pt_size: 12.0, tint: .Color { color: c_text } })
-                                    } else {
-                                        v.spacer("gap", ui.Sizing.fixed(14.0), ui.Sizing.fixed(14.0))
-                                    }
+            v.row("picker_row", ui.Box { h: .Fill, w: .Fill, justify: .Start, align: .Start, style: menu_stage_s }) { mut v =>
+                v.col("engine_panel", ui.Box { w: .Fixed { pt: 330.0 }, h: .Hug, gap: 2.0, style: menu_panel_s }) { mut v =>
+                    v.text("engine_hdr", "SEARCH WITH", menu_hdr_s)
+                    let cnt = browser.engine_count()
+                    for i in 0..cnt {
+                        let reng = browser.engine_at(i)
+                        let rs = if i == s.engine { opt_on_s } else { engine_row_s }
+                        v.button_box("erow_${i}", "  ${reng.name}", ui.Sizing.fill(), ui.Sizing.fixed(36.0), rs, Msg.PickEngine(i))
+                    }
+                }
+            }
+        } else if s.menu_open {
+            v.row("menu_row", ui.Box { h: .Fill, w: .Fill, justify: .End, align: .Start, style: menu_anchor_s }) { mut v =>
+                v.col("app_panel", ui.Box { w: .Fixed { pt: 250.0 }, h: .Hug, gap: 2.0, style: menu_panel_s }) { mut v =>
+                    v.button_box("m_new", "New tab                         Ctrl+T", ui.Sizing.fill(), ui.Sizing.fixed(36.0), menu_row_s, Msg.NewTab)
+                    v.button_box("m_settings", "Settings", ui.Sizing.fill(), ui.Sizing.fixed(36.0), menu_row_s, Msg.OpenSettings)
+                    v.button_box("m_downloads", "Downloads", ui.Sizing.fill(), ui.Sizing.fixed(36.0), menu_row_s, Msg.OpenDownloads)
+                    v.button_box("m_about", "About LIT", ui.Sizing.fill(), ui.Sizing.fixed(36.0), menu_row_s, Msg.OpenAbout)
+                    let theme_label = if s.theme_light { "Switch to dark theme" } else { "Switch to light theme" }
+                    v.button_box("m_theme", theme_label, ui.Sizing.fill(), ui.Sizing.fixed(36.0), menu_row_s, Msg.ToggleTheme)
+                    v.button_box("m_full", "Fullscreen                    F11", ui.Sizing.fill(), ui.Sizing.fixed(36.0), menu_row_s, Msg.Fullscreen)
+                    v.button_box("m_quit", "Quit", ui.Sizing.fill(), ui.Sizing.fixed(36.0), menu_row_danger_s, Msg.Quit)
+                }
+            }
+        } else if s.page == 1u8 {
+            // Settings.
+            v.row("set_center", ui.Box { h: .Fill, w: .Fill, justify: .Center, style: page_s }) { mut v =>
+                v.col("set_col", ui.Box { w: .Fixed { pt: 720.0 }, h: .Fill, gap: 14.0 }) { mut v =>
+                    v.text("set_title", "Settings", title_s)
+                    v.col("set_look", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: card_s }) { mut v =>
+                        v.text("set_look_h", "Appearance", h2_s)
+                        v.text("set_look_p", "Dark charcoal is the default. Light uses warm paper and ink.", body_s)
+                        v.row("theme_row", ui.Box { h: .Hug, w: .Hug, gap: 8.0 }) { mut v =>
+                            v.button_box("th_dark", "Dark", ui.Sizing.hug(), ui.Sizing.fixed(36.0), if s.theme_light { opt_s } else { opt_on_s }, Msg.SetDark)
+                            v.button_box("th_light", "Light", ui.Sizing.hug(), ui.Sizing.fixed(36.0), if s.theme_light { opt_on_s } else { opt_s }, Msg.SetLight)
+                        }
+                    }
+                    v.col("set_search", ui.Box { w: .Fill, h: .Hug, gap: 10.0, style: card_s }) { mut v =>
+                        v.text("set_search_h", "Search engine", h2_s)
+                        v.text("set_search_p", "Current: ${eng.name}", small_s)
+                        for pair in 0..5u64 {
+                            let a = pair * 2u64
+                            let b = a + 1u64
+                            v.row("engine_pair_${pair}", ui.Box { h: .Hug, w: .Fill, gap: 8.0 }) { mut v =>
+                                let ea = browser.engine_at(a)
+                                v.button_box("eng_${a}", ea.name, ui.Sizing.fill(), ui.Sizing.fixed(36.0), if s.engine == a { opt_on_s } else { engine_row_s }, Msg.PickEngine(a))
+                                if b < 10u64 {
+                                    let eb = browser.engine_at(b)
+                                    v.button_box("eng_${b}", eb.name, ui.Sizing.fill(), ui.Sizing.fixed(36.0), if s.engine == b { opt_on_s } else { engine_row_s }, Msg.PickEngine(b))
                                 }
                             }
                         }
                     }
-            }
-        } else {
-            v.col("stage", ui.Box { h: .Fill, w: .Fill, gap: 12.0, style: stage_s }) { mut v =>
-                v.col("card", ui.Box { h: .Hug, w: .Fill, gap: 6.0, style: card_s }) { mut v =>
-                    v.text("brand", "LIT Browser", head_s)
-                    v.text("tagline", "Fast. Private. Agent-ready.", body_s)
-                    if s.tabs.find_index(s.tabs.selected) is .Some(idx) {
-                        let tab = s.tabs.tabs[idx]
-                        v.text("page_title", tab.title, link_s)
-                        v.text("page_url", tab.url, body_s)
-                        v.text("page_meta", "Tab #${tab.id}  -  ${tab.state.label()}  -  pinned: ${tab.pinned}  -  agent: ${tab.agent}", body_s)
-                    } else {
-                        v.text("no_tab", "No tab selected. Press + to open one.", body_s)
+                    v.col("set_data", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_s }) { mut v =>
+                        v.text("set_data_h", "Data & privacy", h2_s)
+                        v.text("set_data_p", "Tabs and history stay in memory. The WebView2 profile is local:", body_s)
+                        v.text("set_data_path", "%LOCALAPPDATA%\\LITBrowser\\WebView2", small_s)
+                        v.text("set_runtime", "WebView2 Runtime: ${s.runtime}", small_s)
+                        v.row("about_row", ui.Box { h: .Hug, w: .Hug, gap: 8.0 }) { mut v =>
+                            v.button_box("to_about", "About LIT", ui.Sizing.hug(), ui.Sizing.fixed(34.0), opt_s, Msg.OpenAbout)
+                            v.button_box("to_home", "Back to browsing", ui.Sizing.hug(), ui.Sizing.fixed(34.0), opt_s, Msg.OpenHome)
+                        }
                     }
                 }
             }
+        } else if s.page == 2u8 {
+            v.row("dl_center", ui.Box { h: .Fill, w: .Fill, justify: .Center, style: page_s }) { mut v =>
+                v.col("dl_col", ui.Box { w: .Fixed { pt: 640.0 }, h: .Hug, gap: 14.0 }) { mut v =>
+                    v.text("dl_title", "Downloads", title_s)
+                    v.col("dl_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_s }) { mut v =>
+                        v.text("dl_empty", "No downloads in this session", h2_s)
+                        v.text("dl_note", "Files downloaded through web pages use the WebView2 download flow. An in-app download list is not wired yet.", body_s)
+                    }
+                    v.button_box("dl_home", "Back to browsing", ui.Sizing.hug(), ui.Sizing.fixed(36.0), opt_s, Msg.OpenHome)
+                }
+            }
+        } else if s.page == 3u8 {
+            v.row("about_center", ui.Box { h: .Fill, w: .Fill, justify: .Center, style: page_s }) { mut v =>
+                v.col("about_col", ui.Box { w: .Fixed { pt: 680.0 }, h: .Hug, gap: 14.0 }) { mut v =>
+                    v.text("about_title", "About LIT", title_s)
+                    v.col("about_card", ui.Box { w: .Fill, h: .Hug, gap: 8.0, style: card_s }) { mut v =>
+                        v.text("about_name", "LIT Browser ${APP_VERSION}", h2_s)
+                        v.text("about_tag", "Fast. Private. Agent-ready.", body_s)
+                        v.text("about_engine", "Engine: WebView2 Runtime ${s.runtime}", small_s)
+                        v.text("about_profile", "Profile: %LOCALAPPDATA%\\LITBrowser\\WebView2", small_s)
+                    }
+                    v.col("keys_card", ui.Box { w: .Fill, h: .Hug, gap: 6.0, style: card_s }) { mut v =>
+                        v.text("keys_h", "Keyboard", h2_s)
+                        v.text("k1", "Ctrl+L  focus address     Ctrl+T  new tab     Ctrl+W  close tab", body_s)
+                        v.text("k2", "Ctrl+Tab / Ctrl+Shift+Tab  switch tab     Ctrl+R or F5  reload", body_s)
+                        v.text("k3", "Alt+Left / Alt+Right  back and forward     F11  fullscreen (Esc exits)", body_s)
+                        v.text("k4", "Enter  go     Esc  close menu or revert address", body_s)
+                    }
+                    v.button_box("about_home", "Back to browsing", ui.Sizing.hug(), ui.Sizing.fixed(36.0), opt_s, Msg.OpenHome)
+                }
+            }
+        } else if !web {
+            // New tab page (also shown while the WebView is not ready).
+            v.col("ntp", ui.Box { h: .Fill, w: .Fill, gap: 16.0, align: .Center, justify: .Center, style: stage_s }) { mut v =>
+                v.stack("mark", ui.Box { w: .Fixed { pt: 48.0 }, h: .Fixed { pt: 48.0 } }) { mut v =>
+                    v.canvas("logo", ui.Size { w: 48.0, h: 48.0 }, |mut c, _| paint_mark(mut c, c_brand(s.theme_light), if s.theme_light { colr(0xFFFFFF) } else { colr(0x15171A) }))
+                }
+                v.text("ntp_title", "Search or enter address", display_s)
+                v.text("ntp_sub", "One quiet bar. ${eng.name} is ready when you are.", body_s)
+                v.row("quick", ui.Box { h: .Hug, w: .Hug, gap: 10.0, align: .Center }) { mut v =>
+                    v.button_box("q1", "GitHub", ui.Sizing.hug(), ui.Sizing.fixed(38.0), chip_s, Msg.OpenUrl("https://github.com"))
+                    v.button_box("q2", "Wikipedia", ui.Sizing.hug(), ui.Sizing.fixed(38.0), chip_s, Msg.OpenUrl("https://www.wikipedia.org"))
+                    v.button_box("q3", "MDN", ui.Sizing.hug(), ui.Sizing.fixed(38.0), chip_s, Msg.OpenUrl("https://developer.mozilla.org"))
+                    v.button_box("q4", "Settings", ui.Sizing.hug(), ui.Sizing.fixed(38.0), opt_s, Msg.OpenSettings)
+                }
+                if s.runtime.len() == 0u64 && s.fp_probe != 0u64 {
+                    v.text("ntp_warn", "WebView2 Runtime was not found. Install the Evergreen Runtime, then restart LIT.", danger_s)
+                } else {
+                    v.text("ntp_hint", "Type in the bar above. Press Menu for settings, downloads and theme.", tiny_s)
+                }
+            }
+        } else {
+            // WebView2 child surface paints over this empty stage.
+            v.col("web_stage", ui.Box { h: .Fill, w: .Fill, style: stage_s }) { mut v =>
+                v.spacer("fill", ui.Sizing.fill(), ui.Sizing.fill())
+            }
         }
-        // Bottom status bar.
-        v.row("statusbar", ui.Box { h: .Hug, w: .Fill, gap: 8.0, align: .Center, style: statusbar_s }) { mut v =>
-            v.text("status", s.status, status_s)
-            v.spacer("sb_gap", ui.Sizing.fill(), ui.Sizing.hug())
-            v.button_box("sleep", "Sleep idle", ui.Sizing.hug(), ui.Sizing.fixed(24.0), status_s, Msg.SleepIdle)
-            v.button_box("wake", "Wake", ui.Sizing.hug(), ui.Sizing.fixed(24.0), status_s, Msg.WakeSelected)
-            v.button_box("pin", "Pin", ui.Sizing.hug(), ui.Sizing.fixed(24.0), status_s, Msg.PinSelected)
         }
     }
 }
 
+fn c_brand(light: bool) -> ui.Color {
+    if light { colr(0xC2410C) } else { colr(0xFF8A4C) }
+}
+
+/// LIT mark: accent disc, cut with a quiet "L" stroke in the surface color.
+fn paint_mark(mut c: ui.canvas.Ctx, accent: ui.Color, cut: ui.Color) {
+    disc(mut c, 24.0, 24.0, 22.0, accent)
+    thick_line(mut c, 17.0, 13.0, 17.0, 31.0, cut, 4u64)
+    thick_line(mut c, 17.0, 31.0, 31.0, 31.0, cut, 4u64)
+    thick_line(mut c, 26.0, 19.0, 26.0, 25.0, cut, 3u64)
+}
+
+/// 18x18 title-bar variant of the LIT mark.
+fn paint_mark_small(mut c: ui.canvas.Ctx, accent: ui.Color, cut: ui.Color) {
+    disc(mut c, 9.0, 9.0, 8.5, accent)
+    thick_line(mut c, 6.3, 4.8, 6.3, 13.0, cut, 3u64)
+    thick_line(mut c, 6.3, 13.0, 12.0, 13.0, cut, 3u64)
+    thick_line(mut c, 10.6, 7.8, 10.6, 10.2, cut, 2u64)
+}
+
 fn on(mut s: AppState, move msg: Msg, move _cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { EngineHost } {
     match msg {
-        Msg.Changed(text) => { s.address = text; s.status = "Ready to navigate." }
+        Msg.Changed(text) => { s.address = text; s.dirty_address = true }
         Msg.Go => {
-            let target = navigation_target_for(s.address, s.engine)
-            if target.len() > 0u64 {
-                if s.tabs.tabs.len() == 0 || s.tabs.selected == 0 {
-                    let id = s.tabs.open(display_address(target.clone()).clone(), target.clone(), now_secs())
-                    s.status = "Opened tab #${id}: ${target}"
-                } else if s.tabs.navigate(s.tabs.selected, target.clone(), "", now_secs()) {
-                    s.status = "Navigated to ${target}"
-                }
-                s.pending = target.clone()
-                s.nav_seq = s.nav_seq + 1u64
-                s.address = display_address(target)
-            }
-            s.engine_menu = false
+            open_target(mut s, navigation_target_for(s.address, s.engine))
         }
         Msg.NewTab => {
-            let id = s.tabs.open("New Tab", "about:blank", now_secs())
+            let _ = s.tabs.open("New Tab", "about:start", now_secs())
             s.address = ""
-            s.pending = "about:blank"
-            s.nav_seq = s.nav_seq + 1u64
-            s.status = "New tab #${id}. Type a URL or search."
-        }
-        Msg.SelectTab(id) => {
-            if s.tabs.activate(id, now_secs()) {
-                if s.tabs.find_index(id) is .Some(idx) {
-                    s.address = display_address(s.tabs.tabs[idx].url.clone())
-                    s.pending = s.tabs.tabs[idx].url.clone()
-                }
-                s.nav_seq = s.nav_seq + 1u64
-                s.status = "Selected tab #${id}."
-            }
+            s.engine_menu = false
+            s.menu_open = false
+            s.page = 0u8
+            s.dirty_address = false
+            s.loading = false
+            s.can_back = false
+            s.can_forward = false
         }
         Msg.CloseTab(id) => {
-            if s.tabs.close(id) {
-                if s.tabs.find_index(s.tabs.selected) is .Some(idx) {
-                    s.address = display_address(s.tabs.tabs[idx].url.clone())
-                    s.pending = s.tabs.tabs[idx].url.clone()
-                }
-                s.nav_seq = s.nav_seq + 1u64
-                s.status = "Closed tab #${id}."
+            let was_selected = s.tabs.selected == id
+            let _ = s.tabs.close(id)
+            if s.tabs.tabs.len() == 0u64 {
+                let _ = s.tabs.open("New Tab", "about:start", now_secs())
+                s.address = ""
+                s.loading = false
+            } else if was_selected {
+                s.page = 0u8
+                s.dirty_address = false
+                s.can_back = false
+                s.can_forward = false
+                s.loading = false
+                load_selected(mut s)
             }
         }
+        Msg.SelectTab(id) => { activate_tab(mut s, id) }
+        Msg.NextTab => { step_tab(mut s, 1i64) }
+        Msg.PrevTab => { step_tab(mut s, -1i64) }
         Msg.Back => {
-            let id = s.tabs.selected
-            if s.tabs.go_back(id, now_secs()) is .Some(url) {
-                s.address = display_address(url.clone())
-                s.pending = url.clone()
-                s.nav_seq = s.nav_seq + 1u64
-                s.status = "Back to ${url}"
-            } else {
-                s.status = "No back history."
+            if s.menu_open || s.engine_menu || s.page != 0u8 {
+                s.menu_open = false
+                s.engine_menu = false
+                s.page = 0u8
+            } else if show_web(s) && s.can_back {
+                let _ = engine_back(s.fp_back, s.ctx)
+                s.loading = true
             }
         }
         Msg.Forward => {
-            let id = s.tabs.selected
-            if s.tabs.go_forward(id, now_secs()) is .Some(url) {
-                s.address = display_address(url.clone())
-                s.pending = url.clone()
-                s.nav_seq = s.nav_seq + 1u64
-                s.status = "Forward to ${url}"
-            } else {
-                s.status = "No forward history."
+            if show_web(s) && s.can_forward {
+                let _ = engine_forward(s.fp_fwd, s.ctx)
+                s.loading = true
             }
         }
         Msg.Reload => {
-            if s.tabs.find_index(s.tabs.selected) is .Some(idx) {
-                let url = s.tabs.tabs[idx].url.clone()
-                s.address = display_address(url.clone())
-                s.pending = url.clone()
-                s.nav_seq = s.nav_seq + 1u64
-                s.status = "Reloaded ${url}"
+            if show_web(s) {
+                let _ = engine_reload(s.fp_reload, s.ctx)
+                s.loading = true
             } else {
-                s.status = "Nothing to reload."
+                sync_engine(mut s)
             }
         }
-        Msg.SleepIdle => {
-            let ids = s.tabs.soft_sleep_due(now_secs() + browser.SOFT_SLEEP_SECONDS)
-            s.status = "Soft-suspended ${ids.len()} idle tab(s)."
+        Msg.Stop => {
+            let _ = engine_stop(s.fp_stop, s.ctx)
+            s.loading = false
         }
-        Msg.WakeSelected => {
-            if s.tabs.wake(s.tabs.selected, now_secs()) { s.status = "Woke selected tab." }
-            else { s.status = "Selected tab is already awake." }
+        Msg.Tick => {
+            sync_engine(mut s)
+            let page_fs = engine_fullscreen(s.fp_fs, s.ctx) == 1i32
+            if page_fs != s.fs_page {
+                s.fs_page = page_fs
+                if page_fs {
+                    if !s.fullscreen && !s.fs_exit_wait {
+                        enter_fullscreen(mut s)
+                        s.fs_by_page = true
+                        _cmds.fullscreen()
+                    }
+                } else {
+                    s.fs_exit_wait = false
+                    if s.fullscreen && s.fs_by_page {
+                        leave_fullscreen(mut s)
+                        _cmds.fullscreen()
+                    }
+                }
+            }
+            if s.fp_new_tab != 0u64 && s.ctx != 0u64 {
+                let nbuf = [0u8; 1024]
+                let nw = engine_take_new_window(s.fp_new_tab, s.ctx, mut nbuf)
+                if nw > 0i32 {
+                    let url = std.text.from_utf8_lossy(nbuf[0u64..nw.to_u64()])
+                    open_new_tab_url(mut s, url)
+                }
+            }
+            if !s.update_checked { check_update(mut s) }
+            _cmds.after(std.time.millis(140), Msg.Tick)
+            s.tick_on = true
         }
-        Msg.PinSelected => {
-            let selected = s.tabs.selected
-            if s.tabs.find_index(selected) is .Some(idx) {
-                let p = !s.tabs.tabs[idx].pinned
-                let _ = s.tabs.set_protection(selected, p, s.tabs.tabs[idx].media, s.tabs.tabs[idx].busy, s.tabs.tabs[idx].dirty)
-                s.status = if p { "Pinned selected tab." } else { "Unpinned selected tab." }
+        Msg.UpdateOpen => {
+            if s.update_state == 1u8 { open_release_page() }
+        }
+        Msg.UpdateAnim => {
+            let now = now_ms()
+            if s.update_state == 1u8 && s.update_ms != 0u64 && now > s.update_ms && now - s.update_ms < UPDATE_ANIM_TOTAL_MS {
+                _cmds.after(std.time.millis(16), Msg.UpdateAnim)
+            } else {
+                s.anim_on = false
             }
         }
-        Msg.ToggleEngineMenu => { s.engine_menu = !s.engine_menu }
+        Msg.ToggleEngineMenu => {
+            s.engine_menu = !s.engine_menu
+            s.menu_open = false
+        }
         Msg.CloseEngineMenu => { s.engine_menu = false }
+        Msg.ToggleMenu => {
+            s.menu_open = !s.menu_open
+            s.engine_menu = false
+        }
+        Msg.CloseMenu => { s.menu_open = false }
         Msg.RevertAddress => {
-            if s.tabs.find_index(s.tabs.selected) is .Some(idx) {
-                s.address = display_address(s.tabs.tabs[idx].url.clone())
+            if s.engine_menu || s.menu_open {
+                s.engine_menu = false
+                s.menu_open = false
+            } else if s.page != 0u8 {
+                s.page = 0u8
             } else {
-                s.address = ""
+                s.address = display_address(selected_url(s))
+                s.dirty_address = false
             }
-            s.status = "Address reverted."
         }
         Msg.PickEngine(i) => {
             s.engine = i
             s.engine_menu = false
-            s.status = "Search engine: ${browser.engine_at(i).name}"
+        }
+        Msg.ToggleTheme => { s.theme_light = !s.theme_light }
+        Msg.SetDark => { s.theme_light = false }
+        Msg.SetLight => { s.theme_light = true }
+        Msg.FocusAddress => {
+            s.dirty_address = true
+            _cmds.focus(ui.key("address"))
+        }
+        Msg.Fullscreen => {
+            if s.fullscreen { exit_fullscreen_with_page(mut s) } else { enter_fullscreen(mut s) }
+            _cmds.fullscreen()
+        }
+        Msg.FsKey => {
+            let active = app_is_foreground(s.hwnd)
+            let f11 = active && key_down(0x7Ai32)
+            let esc = active && key_down(0x1Bi32)
+            if f11 && !s.f11_down {
+                if s.fullscreen { exit_fullscreen_with_page(mut s) } else { enter_fullscreen(mut s) }
+                _cmds.fullscreen()
+            }
+            s.f11_down = f11
+            if esc && !s.esc_down && s.fullscreen {
+                exit_fullscreen_with_page(mut s)
+                _cmds.fullscreen()
+            }
+            s.esc_down = esc
+            _cmds.after(std.time.millis(40), Msg.FsKey)
+        }
+        Msg.OpenSettings => {
+            s.page = 1u8
+            s.menu_open = false
+            s.engine_menu = false
+        }
+        Msg.OpenDownloads => {
+            s.page = 2u8
+            s.menu_open = false
+            s.engine_menu = false
+        }
+        Msg.OpenAbout => {
+            s.page = 3u8
+            s.menu_open = false
+            s.engine_menu = false
+        }
+        Msg.OpenHome => {
+            s.page = 0u8
+            s.menu_open = false
+            s.engine_menu = false
+            s.dirty_address = false
+            s.address = display_address(selected_url(s))
+        }
+        Msg.OpenUrl(url) => { open_target(mut s, url) }
+        Msg.Quit => { _cmds.quit() }
+    }
+    if !s.tick_on {
+        s.tick_on = true
+        _cmds.after(std.time.millis(140), Msg.Tick)
+    }
+    if !s.fs_key_on {
+        s.fs_key_on = true
+        _cmds.after(std.time.millis(40), Msg.FsKey)
+    }
+    if s.update_state == 1u8 && !s.anim_on && s.update_ms != 0u64 {
+        let now = now_ms()
+        if now > s.update_ms && now - s.update_ms < UPDATE_ANIM_TOTAL_MS {
+            s.anim_on = true
+            _cmds.after(std.time.millis(16), Msg.UpdateAnim)
         }
     }
     if s.ctx != 0u64 && s.fp_nav != 0u64 && s.nav_seq != s.last_seq {
         s.last_seq = s.nav_seq
         let _ = engine_navigate(s.fp_nav, s.ctx, s.pending)
+        s.loading = true
     }
     _cmds
 }
 
 pub fn main() -> u8 {
-    let state = AppState {
-        tabs: browser.BrowserState.new()
-        address: ""
-        status: "LIT Browser ready. Local session only."
-        pending: "about:blank"
-        nav_seq: 0u64
-        last_seq: 0u64
-        ctx: 0u64
-        fp_nav: 0u64
-        fp_fit: 0u64
-        fp_vis: 0u64
-        engine: 0u64
-        engine_menu: false
-    }
-    let _ = state.tabs.open("New Tab", "about:blank", now_secs())
+    let state = new_state()
+    let _ = state.tabs.open("New Tab", "about:start", now_secs())
     provide { ui.WindowHost } {
-        let sh = ui.Window.open(1200.0, 800.0, "LIT Browser", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard {})
+        let sh = ui.Window.open(1200.0, 800.0, "LIT Browser", ui.tokens.Theme.Dark, ui.SurfaceMode.Standard { unified_toolbar: true })
         if !sh.is_open() { return 2u8 }
         defer sh.close()
         state.fp_nav = 0u64
+        let runtime_ready = false
+        let fail_code = 1u8
         provide { std.Unsafe } {
             provide { EngineHost } {
                 let m = EngineHost.load_library(c"litengine.dll")
                 if m != 0u64 {
+                    fail_code = 2u8
                     state.fp_nav = EngineHost.get_proc(m, c"lit_engine_navigate")
                     let f_new = EngineHost.get_proc(m, c"lit_engine_new")
                     state.fp_fit = EngineHost.get_proc(m, c"lit_engine_fit")
                     state.fp_vis = EngineHost.get_proc(m, c"lit_engine_set_visible")
-                    let hwnd = EngineHost.hwnd_for_host(sh.host_handle())
-                    if hwnd != 0u64 && f_new != 0u64 {
-                        state.ctx = EngineHost.new_ctx(f_new, hwnd, state.pending)
+                    state.fp_snap = EngineHost.get_proc(m, c"lit_engine_snapshot")
+                    state.fp_new_tab = EngineHost.get_proc(m, c"lit_engine_take_new_window")
+                    state.fp_fs = EngineHost.get_proc(m, c"lit_engine_fullscreen")
+                    state.fp_fs_exit = EngineHost.get_proc(m, c"lit_engine_exit_page_fullscreen")
+                    state.fp_probe = EngineHost.get_proc(m, c"lit_engine_probe")
+                    state.fp_back = EngineHost.get_proc(m, c"lit_engine_back")
+                    state.fp_fwd = EngineHost.get_proc(m, c"lit_engine_forward")
+                    state.fp_reload = EngineHost.get_proc(m, c"lit_engine_reload")
+                    state.fp_stop = EngineHost.get_proc(m, c"lit_engine_stop")
+                    state.fp_close = EngineHost.get_proc(m, c"lit_engine_close")
+                    let ready = true
+                    if state.fp_probe != 0u64 {
+                        let rbuf = [0u8; 128]
+                        let pr = engine_probe(state.fp_probe, mut rbuf)
+                        if pr > 0i32 {
+                            state.runtime = std.text.from_utf8_lossy(rbuf[0u64..pr.to_u64()])
+                        } else {
+                            ready = false
+                            fail_code = 3u8
+                        }
+                    } else {
+                        ready = false
+                        fail_code = 3u8
                     }
+                    let hwnd = EngineHost.hwnd_for_host(sh.host_handle())
+                    state.hwnd = hwnd
+                    if ready && hwnd != 0u64 && f_new != 0u64 && state.fp_probe != 0u64 {
+                        state.ctx = EngineHost.new_ctx(f_new, hwnd, "about:blank")
+                        if state.ctx == 0u64 {
+                            ready = false
+                            fail_code = 3u8
+                        }
+                    } else {
+                        ready = false
+                        fail_code = 3u8
+                    }
+                    runtime_ready = ready
+                }
+                write_startup_log(state.runtime.clone(), runtime_ready, fail_code)
+                if !runtime_ready {
+                    runtime_failure_dialog(state.hwnd, fail_code)
+                    return 1u8
                 }
                 let scene = ui.Scene.new<Msg>(1200.0, 800.0)
+                // The host only calls `on` after an input event, so kick the tick loop on launch
+                // with a synthetic F9 press (bound to Tick on the root view above).
+                let _ = ui.Window.post_event(sh, ui.engine.EV_KEY, 0u32, ui.engine.HOST_KEY_F9, 0)
                 ui.Window.run_with(mut sh, mut scene, mut state, 16u64, draw, on)
+                if state.ctx != 0u64 && state.fp_close != 0u64 {
+                    let _ = engine_close(state.fp_close, state.ctx)
+                }
                 return 0u8
             }
         }
@@ -509,8 +1173,8 @@ pub fn main() -> u8 {
 }
 
 test "address bar state machine" {
-    let s = AppState { tabs: browser.BrowserState.new(), address: "example.com", status: "", pending: "", nav_seq: 0u64, last_seq: 0u64, ctx: 0u64, fp_nav: 0u64, fp_fit: 0u64, fp_vis: 0u64, engine: 0u64, engine_menu: false }
-    // Pure state checks only; UI callback tests live in ui package.
+    let s = new_state()
+    s.address = "example.com"
     assert browser.normalize_url(s.address) == "https://example.com"
     let id = s.tabs.open("Example", "https://example.com", 1)
     assert id == 1
@@ -519,10 +1183,11 @@ test "address bar state machine" {
 
 test "navigation boundary blocks unsafe schemes" {
     assert navigation_target("example.com") == "https://example.com"
-    // Empty input is a no-op; about:blank is a real internal URL.
     assert navigation_target("") == ""
     assert navigation_target("   ") == ""
     assert navigation_target("about:blank") == "about:blank"
+    assert navigation_target("about:start") == "about:start"
+    assert navigation_target("about:start.evil") != "about:start.evil"
     assert navigation_target("file:///C:/Windows/win.ini") == "https://www.google.com/search?q=file:///C:/Windows/win.ini"
     assert navigation_target("javascript:alert(1)") == "https://www.google.com/search?q=javascript:alert(1)"
     assert navigation_target("ftp://example.com/x") == "https://www.google.com/search?q=ftp://example.com/x"
@@ -534,19 +1199,17 @@ test "search engine selection changes the search target" {
     assert navigation_target_for("how to test", 0u64) == "https://www.google.com/search?q=how+to+test"
     assert navigation_target_for("how to test", 2u64) == "https://duckduckgo.com/?q=how+to+test"
     assert navigation_target_for("blood lang", 4u64) == "https://en.wikipedia.org/w/index.php?search=blood+lang"
-    // URL-like input still navigates regardless of the selected engine.
     assert navigation_target_for("example.com", 2u64) == "https://example.com"
-    // Unsafe schemes stay search text on every engine.
     assert navigation_target_for("javascript:alert(1)", 2u64) == "https://duckduckgo.com/?q=javascript:alert(1)"
-    // about:blank is allowed and stays as-is on every engine; empty stays empty.
     assert navigation_target_for("about:blank", 3u64) == "about:blank"
     assert navigation_target_for("", 3u64) == ""
     assert display_address("about:blank") == ""
+    assert display_address("about:start") == ""
     assert display_address("https://example.com") == "https://example.com"
 }
 
 test "navigate updates selected tab only" {
-    let s = AppState { tabs: browser.BrowserState.new(), address: "", status: "", pending: "", nav_seq: 0u64, last_seq: 0u64, ctx: 0u64, fp_nav: 0u64, fp_fit: 0u64, fp_vis: 0u64, engine: 0u64, engine_menu: false }
+    let s = new_state()
     let a = s.tabs.open("A", "https://a.example", 1)
     let b = s.tabs.open("B", "https://b.example", 2)
     assert s.tabs.selected == b
@@ -557,7 +1220,7 @@ test "navigate updates selected tab only" {
 }
 
 test "tab lifecycle and history stay per tab" {
-    let s = AppState { tabs: browser.BrowserState.new(), address: "", status: "", pending: "", nav_seq: 0u64, last_seq: 0u64, ctx: 0u64, fp_nav: 0u64, fp_fit: 0u64, fp_vis: 0u64, engine: 0u64, engine_menu: false }
+    let s = new_state()
     let a = s.tabs.open("A", "https://a.example", 1)
     let b = s.tabs.open("B", "https://b.example", 2)
     assert s.tabs.navigate(a, navigation_target("a.example/2"), "", 3)
@@ -567,4 +1230,69 @@ test "tab lifecycle and history stay per tab" {
     assert s.tabs.tabs[0].pinned
     assert s.tabs.close(b)
     assert s.tabs.selected == a
+}
+
+test "open_target routes internal and web targets correctly" {
+    let s = new_state()
+    let _ = s.tabs.open("New Tab", "about:start", 1)
+    open_target(mut s, "about:start")
+    assert s.tabs.tabs[0].url == "about:start"
+    assert s.nav_seq == 0u64
+    open_target(mut s, "https://example.com")
+    assert s.nav_seq == 1u64
+    assert s.tabs.tabs[0].url == "https://example.com"
+    assert s.address == "https://example.com"
+    assert s.pending == "https://example.com"
+}
+
+test "short titles respect utf-8 boundaries" {
+    assert short_text("hello", 10u64) == "hello"
+    let cut = short_text("abcdefghij", 4u64)
+    assert cut.starts_with("abcd")
+    assert cut.ends_with("…")
+}
+
+test "release json fields parse without a full parser" {
+    let body = "{\"url\":\"https://api.github.com/x\",\"tag_name\":\"v0.5.0\",\"name\":\"LIT 0.5.0\"}"
+    assert json_string(body, "\"tag_name\"") == "v0.5.0"
+    assert json_string("{\"tag_name\": \"v0.4.1\"}", "\"tag_name\"") == "v0.4.1"
+    assert json_string(body, "\"missing\"") == ""
+    assert json_string("{\"tag_name\":\"broken", "\"tag_name\"") == ""
+}
+
+test "version_code orders semver tags" {
+    assert version_code("0.4.0") == 4000u64
+    assert version_code("v0.4.0") == 4000u64
+    assert version_code("v0.4.1") > version_code("0.4.0")
+    assert version_code("v1.0.0") > version_code("v0.99.99")
+    assert version_code("v0.5.0-beta.1") == 5000u64
+    assert version_code("nightly") == 0u64
+    assert version_code("v1.2") == 0u64
+}
+
+test "update pill reveal settles at expanded width" {
+    let s = new_state()
+    assert update_pill_width(s) == 0.0
+    s.update_state = 1u8
+    s.update_ms = now_ms()
+    s.update_tag = "v0.5.0"
+    assert update_pill_label(s) == "Update v0.5.0"
+    let start_w = update_pill_width(s)
+    assert start_w >= 28.0
+    assert start_w < 126.5
+    s.update_ms = now_ms() - UPDATE_REVEAL_MS - 1u64
+    let end_w = update_pill_width(s)
+    assert end_w > 126.0
+    assert end_w < 127.0
+    assert update_reveal_t(s) == 1.0
+    s.update_state = 0u8
+    assert update_pill_width(s) == 0.0
+}
+
+test "ease_out_back starts at zero and settles at one" {
+    let a = ease_out_back(0.0)
+    assert a > -0.0001 && a < 0.0001
+    let b = ease_out_back(1.0)
+    assert b > 0.9999 && b < 1.0001
+    assert ease_out_back(0.7) > 1.0
 }

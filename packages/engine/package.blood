@@ -7,7 +7,12 @@ Package {
             "GetEnvironmentVariableW", "GetClientRect", "CreateWindowExA", "ClientToScreen", "SetWindowPos", "GetDpiForWindow",
             "SetWinEventHook", "SetPropA", "GetPropA", "IsIconic", "IsWindowVisible", "ShowWindow",
             "lit_engine_new", "lit_engine_navigate", "lit_engine_fit", "lit_engine_resize", "lit_engine_set_visible", "lit_engine_stage",
+            "lit_engine_back", "lit_engine_forward", "lit_engine_reload", "lit_engine_stop", "lit_engine_snapshot", "lit_engine_probe", "lit_engine_close",
+            "lit_engine_take_new_window", "lit_engine_fullscreen", "lit_engine_exit_page_fullscreen",
             "lit_cb_qi", "lit_cb_addref", "lit_cb_release", "lit_cb_env_invoke", "lit_cb_ctrl_invoke", "lit_winevent_cb",
+            "lit_cb_nw_qi", "lit_cb_nw_addref", "lit_cb_nw_release", "lit_cb_nw_invoke",
+            "lit_cb_fs_qi", "lit_cb_fs_addref", "lit_cb_fs_release", "lit_cb_fs_invoke",
+            "lit_cb_sc_qi", "lit_cb_sc_invoke",
             "@indirect"
         ]
         windows: Link { libs: ["user32"] }

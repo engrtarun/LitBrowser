@@ -30,6 +30,24 @@ extern service Com {
     @indirect fn put_bounds(fn_ptr: u64, this: u64, rect: u64) -> i32
     @indirect fn get_core(fn_ptr: u64, this: u64, out_ptr: u64) -> i32
     @indirect fn navigate(fn_ptr: u64, this: u64, uri: u64) -> i32
+    @indirect fn execute_script(fn_ptr: u64, this: u64, script: u64, handler: u64) -> i32
+    @indirect fn get_source(fn_ptr: u64, this: u64, out_ptr: u64) -> i32
+    @indirect fn get_title(fn_ptr: u64, this: u64, out_ptr: u64) -> i32
+    @indirect fn add_new_window(fn_ptr: u64, this: u64, handler: u64, token: u64) -> i32
+    @indirect fn get_uri(fn_ptr: u64, this: u64, out_ptr: u64) -> i32
+    @indirect fn put_handled(fn_ptr: u64, this: u64, handled: i32) -> i32
+    @indirect fn add_fs_changed(fn_ptr: u64, this: u64, handler: u64, token: u64) -> i32
+    @indirect fn get_fs(fn_ptr: u64, this: u64, out_ptr: u64) -> i32
+    @indirect fn get_can_back(fn_ptr: u64, this: u64, out_ptr: u64) -> i32
+    @indirect fn get_can_forward(fn_ptr: u64, this: u64, out_ptr: u64) -> i32
+    @indirect fn go_back(fn_ptr: u64, this: u64) -> i32
+    @indirect fn go_forward(fn_ptr: u64, this: u64) -> i32
+    @indirect fn reload_page(fn_ptr: u64, this: u64) -> i32
+    @indirect fn stop_page(fn_ptr: u64, this: u64) -> i32
+    @indirect fn close_ctrl(fn_ptr: u64, this: u64) -> i32
+    @indirect fn free_mem(fn_ptr: u64, p: u64)
+    @indirect fn get_version(fn_ptr: u64, browser: u64, out_ptr: u64) -> i32
+    @indirect fn call0(fn_ptr: u64, this: u64) -> i32
 }
 
 fn rd64(a: u64) -> u64 needs { std.Unsafe } {
@@ -46,6 +64,9 @@ fn wr32(a: u64, v: u32) needs { std.Unsafe } {
 }
 fn rd8(a: u64) -> u8 needs { std.Unsafe } {
     return std.ffi.Ptr<u8>.from_raw(a).read()
+}
+fn wr8(a: u64, v: u8) needs { std.Unsafe } {
+    std.ffi.MutPtr<u8>.from_raw(a).write(v)
 }
 fn rd16(a: u64) -> u16 needs { std.Unsafe } {
     return std.ffi.Ptr<u16>.from_raw(a).read()
@@ -65,21 +86,89 @@ fn widen_ascii(dst: u64, src: std.ffi.CStr) needs { std.Unsafe } {
     }
 }
 
-/// Writes UTF-8 bytes as UTF-16 units (ASCII pass-through; non-ASCII bytes become '?') plus NUL.
+/// Writes UTF-8 bytes as UTF-16 units (BMP + surrogate pairs) plus NUL.
 fn widen_url(dst: u64, src: [u8]) needs { std.Unsafe } {
     let n = src.len()
     let i: u64 = 0u64
-    while i < n && i < 510u64 {
-        let b = src[i]
-        if b == 0u8 { break }
-        if b < 0x80u8 {
-            wr16(dst + i * 2u64, b.to_u16())
-        } else {
-            wr16(dst + i * 2u64, 63u16)
+    let o: u64 = 0u64
+    while i < n && o < 510u64 {
+        let b = src[i].to_u32()
+        if b == 0u32 { break }
+        let cp: u32 = 0xFFFDu32
+        let adv: u64 = 1u64
+        if b < 0x80u32 {
+            cp = b
+        } else if (b & 0xE0u32) == 0xC0u32 && i + 1u64 < n {
+            cp = ((b & 0x1Fu32) << 6u32) | (src[i + 1u64].to_u32() & 0x3Fu32)
+            adv = 2u64
+        } else if (b & 0xF0u32) == 0xE0u32 && i + 2u64 < n {
+            cp = ((b & 0x0Fu32) << 12u32) | ((src[i + 1u64].to_u32() & 0x3Fu32) << 6u32) | (src[i + 2u64].to_u32() & 0x3Fu32)
+            adv = 3u64
+        } else if (b & 0xF8u32) == 0xF0u32 && i + 3u64 < n {
+            cp = ((b & 0x07u32) << 18u32) | ((src[i + 1u64].to_u32() & 0x3Fu32) << 12u32) | ((src[i + 2u64].to_u32() & 0x3Fu32) << 6u32) | (src[i + 3u64].to_u32() & 0x3Fu32)
+            adv = 4u64
         }
-        i = i + 1u64
+        if cp >= 0x10000u32 && o + 1u64 < 510u64 {
+            let v = cp - 0x10000u32
+            wr16(dst + o * 2u64, (0xD800u32 + (v >> 10u32)).to_u16())
+            wr16(dst + (o + 1u64) * 2u64, (0xDC00u32 + (v & 0x3FFu32)).to_u16())
+            o = o + 2u64
+        } else {
+            wr16(dst + o * 2u64, cp.to_u16())
+            o = o + 1u64
+        }
+        i = i + adv
     }
-    wr16(dst + i * 2u64, 0u16)
+    wr16(dst + o * 2u64, 0u16)
+}
+
+/// Converts a NUL-terminated UTF-16 string into UTF-8 bytes. Returns byte count written.
+fn utf16_to_utf8(src: u64, dst: u64, cap: u32) -> u32 needs { std.Unsafe } {
+    let i: u64 = 0u64
+    let o: u64 = 0u64
+    let limit = cap.to_u64()
+    while i < 32768u64 {
+        let u = rd16(src + i * 2u64).to_u32()
+        if u == 0u32 { break }
+        let cp = u
+        let adv: u64 = 1u64
+        if u >= 0xD800u32 && u <= 0xDBFFu32 {
+            let lo = rd16(src + (i + 1u64) * 2u64).to_u32()
+            if lo >= 0xDC00u32 && lo <= 0xDFFFu32 {
+                cp = 0x10000u32 + ((u - 0xD800u32) << 10u32) + (lo - 0xDC00u32)
+                adv = 2u64
+            } else {
+                cp = 0xFFFDu32
+            }
+        } else if u >= 0xDC00u32 && u <= 0xDFFFu32 {
+            cp = 0xFFFDu32
+        }
+        if cp < 0x80u32 {
+            if o + 1u64 > limit { break }
+            wr8(dst + o, cp.to_u8())
+            o = o + 1u64
+        } else if cp < 0x800u32 {
+            if o + 2u64 > limit { break }
+            wr8(dst + o, (0xC0u32 | (cp >> 6u32)).to_u8())
+            wr8(dst + o + 1u64, (0x80u32 | (cp & 0x3Fu32)).to_u8())
+            o = o + 2u64
+        } else if cp < 0x10000u32 {
+            if o + 3u64 > limit { break }
+            wr8(dst + o, (0xE0u32 | (cp >> 12u32)).to_u8())
+            wr8(dst + o + 1u64, (0x80u32 | ((cp >> 6u32) & 0x3Fu32)).to_u8())
+            wr8(dst + o + 2u64, (0x80u32 | (cp & 0x3Fu32)).to_u8())
+            o = o + 3u64
+        } else {
+            if o + 4u64 > limit { break }
+            wr8(dst + o, (0xF0u32 | (cp >> 18u32)).to_u8())
+            wr8(dst + o + 1u64, (0x80u32 | ((cp >> 12u32) & 0x3Fu32)).to_u8())
+            wr8(dst + o + 2u64, (0x80u32 | ((cp >> 6u32) & 0x3Fu32)).to_u8())
+            wr8(dst + o + 3u64, (0x80u32 | (cp & 0x3Fu32)).to_u8())
+            o = o + 4u64
+        }
+        i = i + adv
+    }
+    o.to_u32()
 }
 
 fn state_of(this: u64) -> u64 needs { std.Unsafe } {
@@ -94,6 +183,15 @@ fn is_env_handler_iid(riid: u64) -> bool needs { std.Unsafe } {
 }
 fn is_ctrl_handler_iid(riid: u64) -> bool needs { std.Unsafe } {
     return rd32(riid) == 0x6c4819f3u32 && rd16(riid + 4u64) == 0xc9b7u16 && rd16(riid + 6u64) == 0x4260u16 && rd32(riid + 8u64) == 0xf5c92781u32 && rd32(riid + 12u64) == 0x8cf6e7bdu32
+}
+fn is_nw_handler_iid(riid: u64) -> bool needs { std.Unsafe } {
+    return rd32(riid) == 0xd4c185feu32 && rd16(riid + 4u64) == 0xc81cu16 && rd16(riid + 6u64) == 0x4989u16 && rd32(riid + 8u64) == 0x3f2daf97u32 && rd32(riid + 12u64) == 0x5156aba7u32
+}
+fn is_fs_handler_iid(riid: u64) -> bool needs { std.Unsafe } {
+    return rd32(riid) == 0xe45d98b1u32 && rd16(riid + 4u64) == 0xafefu16 && rd16(riid + 6u64) == 0x45beu16 && rd32(riid + 8u64) == 0x776caf8bu32 && rd32(riid + 12u64) == 0x737f8628u32
+}
+fn is_sc_handler_iid(riid: u64) -> bool needs { std.Unsafe } {
+    return rd32(riid) == 0x49511172u32 && rd16(riid + 4u64) == 0xcc67u16 && rd16(riid + 6u64) == 0x4bcau16 && rd32(riid + 8u64) == 0x99231371u32 && rd32(riid + 12u64) == 0xccc4f412u32
 }
 
 @export("lit_cb_qi") pub fn lit_cb_qi(this: u64, riid: u64, ppv: u64) -> i32 {
@@ -116,6 +214,91 @@ fn is_ctrl_handler_iid(riid: u64) -> bool needs { std.Unsafe } {
 }
 @export("lit_cb_addref") pub fn lit_cb_addref(this: u64) -> u32 { return 2u32 }
 @export("lit_cb_release") pub fn lit_cb_release(this: u64) -> u32 { return 1u32 }
+
+@export("lit_cb_nw_qi") pub fn lit_cb_nw_qi(this: u64, riid: u64, ppv: u64) -> i32 {
+    provide { std.Unsafe } {
+        if ppv == 0u64 { return -2147467261i32 }
+        if riid == 0u64 { wr64(ppv, 0u64); return -2147467262i32 }
+        if is_iunknown(riid) || is_nw_handler_iid(riid) {
+            wr64(ppv, this)
+            return 0i32
+        }
+        wr64(ppv, 0u64)
+        return -2147467262i32
+    }
+}
+@export("lit_cb_nw_addref") pub fn lit_cb_nw_addref(this: u64) -> u32 { return 2u32 }
+@export("lit_cb_nw_release") pub fn lit_cb_nw_release(this: u64) -> u32 { return 1u32 }
+
+@export("lit_cb_fs_qi") pub fn lit_cb_fs_qi(this: u64, riid: u64, ppv: u64) -> i32 {
+    provide { std.Unsafe } {
+        if ppv == 0u64 { return -2147467261i32 }
+        if riid == 0u64 { wr64(ppv, 0u64); return -2147467262i32 }
+        if is_iunknown(riid) || is_fs_handler_iid(riid) {
+            wr64(ppv, this)
+            return 0i32
+        }
+        wr64(ppv, 0u64)
+        return -2147467262i32
+    }
+}
+@export("lit_cb_fs_addref") pub fn lit_cb_fs_addref(this: u64) -> u32 { return 2u32 }
+@export("lit_cb_fs_release") pub fn lit_cb_fs_release(this: u64) -> u32 { return 1u32 }
+
+@export("lit_cb_sc_qi") pub fn lit_cb_sc_qi(this: u64, riid: u64, ppv: u64) -> i32 {
+    provide { std.Unsafe } {
+        if ppv == 0u64 { return -2147467261i32 }
+        if riid == 0u64 { wr64(ppv, 0u64); return -2147467262i32 }
+        if is_iunknown(riid) || is_sc_handler_iid(riid) {
+            wr64(ppv, this)
+            return 0i32
+        }
+        wr64(ppv, 0u64)
+        return -2147467262i32
+    }
+}
+@export("lit_cb_sc_invoke") pub fn lit_cb_sc_invoke(this: u64, hr: i32, result: u64) -> i32 {
+    return 0i32
+}
+
+/// ContainsFullScreenElementChanged: query the live flag into state for the app.
+@export("lit_cb_fs_invoke") pub fn lit_cb_fs_invoke(this: u64, sender: u64, args: u64) -> i32 {
+    provide { std.Unsafe } { provide { Com } {
+        let st = state_of(this)
+        if st == 0u64 { return 0i32 }
+        wr32(st + 6168u64, 0u32)
+        let wv = rd64(st + 32u64)
+        if wv != 0u64 {
+            let wvt = rd64(wv)
+            let _ = Com.get_fs(rd64(wvt + 432u64), wv, st + 6168u64)
+        }
+    } }
+    return 0i32
+}
+
+/// NewWindowRequested: mark handled (no external window) and queue the URL for the app.
+@export("lit_cb_nw_invoke") pub fn lit_cb_nw_invoke(this: u64, sender: u64, args: u64) -> i32 {
+    provide { std.Unsafe } { provide { K32 } { provide { Com } {
+        let st = state_of(this)
+        if st == 0u64 || args == 0u64 { return 0i32 }
+        let at = rd64(args)
+        let _ = Com.put_handled(rd64(at + 48u64), args, 1i32)
+        let tmp = st + 6144u64
+        wr64(tmp, 0u64)
+        let hr = Com.get_uri(rd64(at + 24u64), args, tmp)
+        let p = rd64(tmp)
+        if hr >= 0i32 && p != 0u64 {
+            let n = utf16_to_utf8(p, st + 6208u64, 1023u32).to_u64()
+            let ole = K32.LoadLibraryA(c"ole32.dll")
+            if ole != 0u64 {
+                let fr = K32.GetProcAddress(ole, c"CoTaskMemFree")
+                if fr != 0u64 { Com.free_mem(fr, p) }
+            }
+            if n > 0u64 { wr32(st + 6176u64, n.to_u32()) }
+        }
+    } } }
+    return 0i32
+}
 
 @export("lit_cb_env_invoke") pub fn lit_cb_env_invoke(this: u64, hr: i32, env: u64) -> i32 {
     provide { std.Unsafe } {
@@ -194,6 +377,20 @@ fn is_ctrl_handler_iid(riid: u64) -> bool needs { std.Unsafe } {
             }
             wr32(st + 72u64, r4.to_u32())
             if r4 < 0i32 { wr64(st + 64u64, 12u64) } else { wr64(st + 64u64, 13u64) }
+            let hnw = rd64(st + 6192u64)
+            if hnw != 0u64 {
+                let r5 = provide { Com } {
+                    Com.add_new_window(rd64(wvt + 352u64), wv, hnw, st + 6184u64)
+                }
+                wr32(st + 72u64, r5.to_u32())
+            }
+            let hfs = rd64(st + 6200u64)
+            if hfs != 0u64 {
+                let r6 = provide { Com } {
+                    Com.add_fs_changed(rd64(wvt + 416u64), wv, hfs, st + 7232u64)
+                }
+                wr32(st + 72u64, r6.to_u32())
+            }
         }
     }
     return 0i32
@@ -287,6 +484,50 @@ fn is_ctrl_handler_iid(riid: u64) -> bool needs { std.Unsafe } {
         wr64(obj_c, vtc)
         wr64(obj_c + 16u64, st)
         wr64(st + 40u64, obj_c)
+        let qi_n = K32.GetProcAddress(mod, c"lit_cb_nw_qi")
+        let add_n = K32.GetProcAddress(mod, c"lit_cb_nw_addref")
+        let rel_n = K32.GetProcAddress(mod, c"lit_cb_nw_release")
+        let inv_n = K32.GetProcAddress(mod, c"lit_cb_nw_invoke")
+        let vtn = K32.VirtualAlloc(0u64, 4096u64, 0x3000u32, 0x04u32)
+        let obj_n = K32.VirtualAlloc(0u64, 4096u64, 0x3000u32, 0x04u32)
+        if vtn != 0u64 && obj_n != 0u64 && qi_n != 0u64 && add_n != 0u64 && rel_n != 0u64 && inv_n != 0u64 {
+            wr64(vtn + 0u64, qi_n)
+            wr64(vtn + 8u64, add_n)
+            wr64(vtn + 16u64, rel_n)
+            wr64(vtn + 24u64, inv_n)
+            wr64(obj_n, vtn)
+            wr64(obj_n + 16u64, st)
+            wr64(st + 6192u64, obj_n)
+        }
+        let qi_f = K32.GetProcAddress(mod, c"lit_cb_fs_qi")
+        let add_f = K32.GetProcAddress(mod, c"lit_cb_fs_addref")
+        let rel_f = K32.GetProcAddress(mod, c"lit_cb_fs_release")
+        let inv_f = K32.GetProcAddress(mod, c"lit_cb_fs_invoke")
+        let vtf = K32.VirtualAlloc(0u64, 4096u64, 0x3000u32, 0x04u32)
+        let obj_f = K32.VirtualAlloc(0u64, 4096u64, 0x3000u32, 0x04u32)
+        if vtf != 0u64 && obj_f != 0u64 && qi_f != 0u64 && add_f != 0u64 && rel_f != 0u64 && inv_f != 0u64 {
+            wr64(vtf + 0u64, qi_f)
+            wr64(vtf + 8u64, add_f)
+            wr64(vtf + 16u64, rel_f)
+            wr64(vtf + 24u64, inv_f)
+            wr64(obj_f, vtf)
+            wr64(obj_f + 16u64, st)
+            wr64(st + 6200u64, obj_f)
+        }
+        let qi_s = K32.GetProcAddress(mod, c"lit_cb_sc_qi")
+        let inv_s = K32.GetProcAddress(mod, c"lit_cb_sc_invoke")
+        let vts = K32.VirtualAlloc(0u64, 4096u64, 0x3000u32, 0x04u32)
+        let obj_s = K32.VirtualAlloc(0u64, 4096u64, 0x3000u32, 0x04u32)
+        if vts != 0u64 && obj_s != 0u64 && qi_s != 0u64 && inv_s != 0u64 {
+            wr64(vts + 0u64, qi_s)
+            wr64(vts + 8u64, add_f)
+            wr64(vts + 16u64, rel_f)
+            wr64(vts + 24u64, inv_s)
+            wr64(obj_s, vts)
+            wr64(obj_s + 16u64, st)
+            wr64(st + 7240u64, obj_s)
+        }
+        widen_ascii(st + 7264u64, c"document.exitFullscreen()")
         wr64(st + 64u64, 4u64)
         let r = provide { Com } {
             Com.create_env(create_fn, 0u64, st + 512u64, 0u64, obj_e)
@@ -310,7 +551,223 @@ fn is_ctrl_handler_iid(riid: u64) -> bool needs { std.Unsafe } {
             Com.navigate(rd64(wvt + 40u64), wv, st + 256u64)
         }
         wr32(st + 72u64, hr.to_u32())
+        if hr >= 0i32 { provide { std.Unsafe } { wr32(st + 6160u64, 1u32); wr32(st + 6164u64, 0u32) } }
     }
+    return hr
+}
+
+/// Copies the queued NewWindowRequested URL (UTF-8) into out and clears it.
+/// Returns byte length, 0 when nothing is queued, or negative on bad arguments.
+@export("lit_engine_take_new_window") pub fn lit_engine_take_new_window(st: u64, mut out: [u8]) -> i32 {
+    let rc: i32 = 0i32
+    provide { std.Unsafe } {
+        if st == 0u64 { return -1i32 }
+        let n = rd32(st + 6176u64).to_u64()
+        if n == 0u64 { return 0i32 }
+        if out.len() < n { return -2i32 }
+        let i: u64 = 0u64
+        while i < n {
+            out[i] = rd8(st + 6208u64 + i)
+            i = i + 1u64
+        }
+        wr32(st + 6176u64, 0u32)
+        rc = n.to_i32()
+    }
+    return rc
+}
+
+fn webview_of(st: u64) -> u64 needs { std.Unsafe } {
+    if st == 0u64 { return 0u64 }
+    return rd64(st + 32u64)
+}
+
+/// Latest ContainsFullScreenElement flag for the hosted page (1 fullscreen, 0 not).
+@export("lit_engine_fullscreen") pub fn lit_engine_fullscreen(st: u64) -> i32 {
+    provide { std.Unsafe } {
+        if st == 0u64 { return -1i32 }
+        if rd32(st + 6168u64) != 0u32 { return 1i32 }
+    }
+    return 0i32
+}
+
+/// Calls a no-argument ICoreWebView2 navigation method (GoBack/GoForward/Reload/Stop).
+fn wv_call(st: u64, slot: u64, mark_loading: bool) -> i32 needs { std.Unsafe, Com } {
+    let hr: i32 = -1i32
+    let wv = webview_of(st)
+    if wv == 0u64 { return 1i32 }
+    let wvt = rd64(wv)
+    hr = Com.call0(rd64(wvt + slot), wv)
+    if hr >= 0i32 && mark_loading {
+        wr32(st + 6160u64, 1u32)
+        wr32(st + 6164u64, 0u32)
+    }
+    return hr
+}
+
+@export("lit_engine_back") pub fn lit_engine_back(st: u64) -> i32 {
+    let hr: i32 = -1i32
+    provide { std.Unsafe } { provide { Com } { hr = wv_call(st, 320u64, true) } }
+    return hr
+}
+@export("lit_engine_forward") pub fn lit_engine_forward(st: u64) -> i32 {
+    let hr: i32 = -1i32
+    provide { std.Unsafe } { provide { Com } { hr = wv_call(st, 328u64, true) } }
+    return hr
+}
+@export("lit_engine_reload") pub fn lit_engine_reload(st: u64) -> i32 {
+    let hr: i32 = -1i32
+    provide { std.Unsafe } { provide { Com } { hr = wv_call(st, 248u64, true) } }
+    return hr
+}
+@export("lit_engine_stop") pub fn lit_engine_stop(st: u64) -> i32 {
+    let hr: i32 = -1i32
+    provide { std.Unsafe } { provide { Com } { if st != 0u64 { wr32(st + 6160u64, 0u32) }; hr = wv_call(st, 344u64, false) } }
+    return hr
+}
+
+/// Reads Source/Title/CanGoBack/CanGoForward from the live WebView and writes a compact
+/// binary snapshot into `out`: [flags u8][0 u8][url_len u32 LE][title_len u32 LE][url][title].
+/// Returns byte length, 1 when the WebView is not ready, or a negative error.
+@export("lit_engine_snapshot") pub fn lit_engine_snapshot(st: u64, mut out: [u8]) -> i32 {
+    let rc: i32 = -1i32
+    provide { std.Unsafe } { provide { K32 } { provide { Com } {
+        if st == 0u64 { return -1i32 }
+        let wv = rd64(st + 32u64)
+        if wv == 0u64 { return 1i32 }
+        let wvt = rd64(wv)
+        let url_buf = st + 4096u64
+        let title_buf = st + 5120u64
+        let tmp = st + 6144u64
+        let ulen: u64 = 0u64
+        let tlen: u64 = 0u64
+        wr64(tmp, 0u64)
+        let h1 = Com.get_source(rd64(wvt + 32u64), wv, tmp)
+        let p1 = rd64(tmp)
+        if h1 >= 0i32 && p1 != 0u64 {
+            ulen = utf16_to_utf8(p1, url_buf, 1023u32).to_u64()
+            wr64(tmp, 0u64)
+            let ole = K32.LoadLibraryA(c"ole32.dll")
+            if ole != 0u64 {
+                let fr = K32.GetProcAddress(ole, c"CoTaskMemFree")
+                if fr != 0u64 { Com.free_mem(fr, p1) }
+            }
+        }
+        wr64(tmp, 0u64)
+        let h2 = Com.get_title(rd64(wvt + 384u64), wv, tmp)
+        let p2 = rd64(tmp)
+        if h2 >= 0i32 && p2 != 0u64 {
+            tlen = utf16_to_utf8(p2, title_buf, 1023u32).to_u64()
+            wr64(tmp, 0u64)
+            let ole = K32.LoadLibraryA(c"ole32.dll")
+            if ole != 0u64 {
+                let fr = K32.GetProcAddress(ole, c"CoTaskMemFree")
+                if fr != 0u64 { Com.free_mem(fr, p2) }
+            }
+        }
+        let flags: u8 = 0u8
+        wr32(tmp, 0u32)
+        let hb = Com.get_can_back(rd64(wvt + 304u64), wv, tmp)
+        if hb >= 0i32 && rd32(tmp) != 0u32 { flags = flags | 1u8 }
+        wr32(tmp, 0u32)
+        let hf = Com.get_can_forward(rd64(wvt + 312u64), wv, tmp)
+        if hf >= 0i32 && rd32(tmp) != 0u32 { flags = flags | 2u8 }
+        let loading = rd32(st + 6160u64) != 0u32
+        if loading {
+            let pulses = rd32(st + 6164u64) + 1u32
+            wr32(st + 6164u64, pulses)
+            if pulses >= 2u32 { wr32(st + 6160u64, 0u32); loading = false }
+        }
+        if loading { flags = flags | 4u8 }
+        let total = 10u64 + ulen + tlen
+        if out.len() < total { return -2i32 }
+        out[0u64] = flags
+        out[1u64] = 0u8
+        out[2u64] = (ulen & 255u64).to_u8()
+        out[3u64] = ((ulen >> 8u64) & 255u64).to_u8()
+        out[4u64] = ((ulen >> 16u64) & 255u64).to_u8()
+        out[5u64] = ((ulen >> 24u64) & 255u64).to_u8()
+        out[6u64] = (tlen & 255u64).to_u8()
+        out[7u64] = ((tlen >> 8u64) & 255u64).to_u8()
+        out[8u64] = ((tlen >> 16u64) & 255u64).to_u8()
+        out[9u64] = ((tlen >> 24u64) & 255u64).to_u8()
+        let i: u64 = 0u64
+        while i < ulen {
+            out[10u64 + i] = rd8(url_buf + i)
+            i = i + 1u64
+        }
+        i = 0u64
+        while i < tlen {
+            out[10u64 + ulen + i] = rd8(title_buf + i)
+            i = i + 1u64
+        }
+        rc = total.to_i32()
+    } } }
+    return rc
+}
+
+/// Probes the installed WebView2 Runtime version without creating a WebView.
+/// Writes UTF-8 version text into `out`; returns byte length or negative on failure.
+@export("lit_engine_probe") pub fn lit_engine_probe(mut out: [u8]) -> i32 {
+    let rc: i32 = -1i32
+    provide { std.Unsafe } { provide { K32 } { provide { Com } {
+        let loader = K32.LoadLibraryA(c"WebView2Loader.dll")
+        if loader == 0u64 { return -2i32 }
+        let fnp = K32.GetProcAddress(loader, c"GetAvailableCoreWebView2BrowserVersionString")
+        if fnp == 0u64 { return -3i32 }
+        let scratch = K32.VirtualAlloc(0u64, 1024u64, 0x3000u32, 0x04u32)
+        if scratch == 0u64 { return -4i32 }
+        let flag_name = scratch + 640u64
+        widen_ascii(flag_name, c"LIT_TEST_NO_WEBVIEW2")
+        let flag_len = K32.GetEnvironmentVariableW(flag_name, scratch + 512u64, 8u32)
+        if flag_len > 0u32 { return -9i32 }
+        wr64(scratch, 0u64)
+        let hr = Com.get_version(fnp, 0u64, scratch)
+        if hr < 0i32 { return -5i32 }
+        let p = rd64(scratch)
+        if p == 0u64 { return -6i32 }
+        let n = utf16_to_utf8(p, scratch + 32u64, 480u32).to_u64()
+        let ole = K32.LoadLibraryA(c"ole32.dll")
+        if ole != 0u64 {
+            let fr = K32.GetProcAddress(ole, c"CoTaskMemFree")
+            if fr != 0u64 { Com.free_mem(fr, p) }
+        }
+        if out.len() < n { return -2i32 }
+        let i: u64 = 0u64
+        while i < n {
+            out[i] = rd8(scratch + 32u64 + i)
+            i = i + 1u64
+        }
+        // Minimum runtime gate: the shell relies on WebView2 APIs present since Edge 110.
+        let major: u32 = 0u32
+        let di: u64 = 0u64
+        while di < n {
+            let d = rd8(scratch + 32u64 + di)
+            if d < 48u8 || d > 57u8 { di = n }
+            else {
+                major = major * 10u32 + (d - 48u8).to_u32()
+                di = di + 1u64
+            }
+        }
+        if major < 110u32 { rc = -10i32 } else { rc = n.to_i32() }
+    } } }
+    return rc
+}
+
+/// Hides the child window and releases the controller/webview. Call once at app exit.
+@export("lit_engine_close") pub fn lit_engine_close(st: u64) -> i32 {
+    let hr: i32 = 0i32
+    provide { std.Unsafe } { provide { K32 } { provide { Com } {
+        if st == 0u64 { return -1i32 }
+        wr32(st + 6160u64, 0u32)
+        wr32(st + 228u64, 0u32)
+        let popup = rd64(st + 208u64)
+        if popup != 0u64 { let _ = K32.ShowWindow(popup, 0i32) }
+        let ctrl = rd64(st + 24u64)
+        if ctrl != 0u64 {
+            let vt = rd64(ctrl)
+            hr = Com.close_ctrl(rd64(vt + 192u64), ctrl)
+        }
+    } } }
     return hr
 }
 
@@ -380,6 +837,20 @@ fn refit(st: u64, top_px: u32, bottom_px: u32, nudge: bool) -> i32 needs { std.U
         wr32(st + 224u64, bottom_px)
         hr = refit(st, top_px, bottom_px, false)
     } } }
+    return hr
+}
+
+/// Asks the page to leave HTML5 fullscreen (so native fullscreen can restore cleanly).
+@export("lit_engine_exit_page_fullscreen") pub fn lit_engine_exit_page_fullscreen(st: u64) -> i32 {
+    let hr: i32 = -1i32
+    provide { std.Unsafe } { provide { Com } {
+        if st == 0u64 { return -1i32 }
+        let wv = rd64(st + 32u64)
+        let obj = rd64(st + 7240u64)
+        if wv == 0u64 || obj == 0u64 { return -2i32 }
+        let wvt = rd64(wv)
+        hr = Com.execute_script(rd64(wvt + 232u64), wv, st + 7264u64, obj)
+    } }
     return hr
 }
 

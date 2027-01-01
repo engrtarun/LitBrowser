@@ -53,6 +53,18 @@ jobs:
         if: github.event_name != 'push'
         run: echo "PR build - linear history and strict up-to-date come from branch protection"
 
+  secret-scan:
+    name: secret-scan
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Scan tracked files for committed secrets
+        run: |
+          python3 tools/ci/secret_scan.py --self-test
+          python3 tools/ci/secret_scan.py
+
   d001-ban:
     name: d001-ban
     runs-on: ubuntu-latest
@@ -107,6 +119,10 @@ jobs:
         run: python3 tools/ci/test_pr_hygiene.py
       - name: Blood lock audit self-test
         run: python3 tools/ci/test_blood_lock_audit.py
+      - name: Version sync guard (package, app, tag, exe)
+        run: |
+          python3 tools/ci/version_sync.py --self-test
+          python3 tools/ci/version_sync.py
       - name: Title and issue link
         if: github.event_name == 'pull_request'
         env:
